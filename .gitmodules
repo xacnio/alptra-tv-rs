@@ -1,0 +1,3 @@
+[submodule "driver"]
+	path = driver
+	url = https://github.com/xacnio/usb-dvbs2-driver.git

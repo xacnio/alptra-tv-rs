@@ -1,0 +1,54 @@
+name: macos
+
+# Manual run. Builds AlptraTV_<version>_universal.dmg (Apple silicon + Intel, macOS 13+), ad-hoc signed:
+# open via right click > Open, or run xattr -cr on the app.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos
+  cancel-in-progress: true
+
+# Google Drive sync client, compiled in; sync is off when unset.
+env:
+  ALPTRA_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  ALPTRA_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Tools
+        run: |
+          brew install nasm pkg-config cmake || true
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache libraries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/build-cache
+          key: build-cache-macos-${{ hashFiles('scripts/build-macos.sh') }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+
+      - name: Package
+        env:
+          CACHE: ${{ runner.temp }}/build-cache
+        run: bash scripts/build-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            artifacts/*.dmg
+            artifacts/*.tar.gz
+          if-no-files-found: error

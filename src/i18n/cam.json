@@ -1,0 +1,17 @@
+[
+ "Starting the CAM client",
+ "Connecting to the CAM server",
+ "Could not connect to the CAM server",
+ "Connected to the CAM server, waiting for a reply",
+ "CAM connected",
+ "CAM login failed",
+ "CAM connection dropped",
+ "CAM off",
+ "Descrambling",
+ "ECM could not be sent",
+ "The card cannot decrypt this channel",
+ "The CAM server did not answer",
+ "newcamd: no answer to the ECM",
+ "The CAM client could not be started",
+ "The DES key must be 28 hexadecimal digits"
+]

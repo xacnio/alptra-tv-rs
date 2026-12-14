@@ -1,0 +1,31 @@
+# Build output
+/target/
+/artifacts/
+/native/
+*.msix
+*.pdb
+
+# Local configuration and secrets
+.env
+.env.*
+.cargo/config.toml
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Store listing material
+/packaging/store/
+
+# Logs and crash dumps
+*.log
+*.dmp
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

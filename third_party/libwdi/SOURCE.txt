@@ -1,0 +1,22 @@
+Xacnio DTV driver installation helper
+=====================================
+
+dtv-driver-install.exe is an unmodified build of the wdi-simple example from
+libwdi 1.5.1, commit 9b23b82a2dd1cbffc16d46c212f92c6bf8c0c602, kept here so
+this application can install the receiver's WinUSB driver on its own.
+
+It is built as the native repository's packaging/build_driver_helper.ps1
+builds it, with the compiler told to drop the folders above the source tree
+from __FILE__ (CL=/d1trimfile:<source folder>\), so the binary names no folder
+of the machine that built it.
+
+Upstream source:
+https://github.com/pbatard/libwdi/tree/v1.5.1
+
+License: GNU Lesser General Public License, version 3 or later. The license
+text is included as COPYING-LGPL.txt. The native repository's
+packaging/build_driver_helper.ps1 contains the reproducible build procedure and
+the exact upstream inputs.
+
+The embedded Microsoft WDF/WinUSB redistributable components come from:
+https://go.microsoft.com/fwlink/p/?LinkID=253170

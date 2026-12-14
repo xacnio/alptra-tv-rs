@@ -1,0 +1,4 @@
+• Alptra TV baştan yazıldı, yeni bir görünümle
+• Windows'un yanında artık Linux (AppImage) ve macOS (Apple silicon ve Intel) için de var
+• Güncellemeler her sistemde Ayarlar > Güncellemeler'den tek tıkla inip kuruluyor
+• Ayarların, kanal listelerin, kayıtların ve eşitleme 1.x'ten aynen geliyor

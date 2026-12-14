@@ -1,0 +1,388 @@
+name: release
+
+# Manual run. Builds Windows installers and zips (x64, arm64), the Linux AppImage (x86_64) and the macOS
+# dmg (universal), plus driver source and SHA-256 sums, and publishes release v<version>-<commit> here
+# unless it already exists.
+#
+# With "public", the files are also released by the "Alptra Release" GitHub App to:
+#   xacnio/alptra-tv-desktop  all files plus release.json, release-linux.json, release-macos.json
+#   xacnio/alptra-tv-windows  Windows files and release.json (polled by the 1.x updater)
+# New versions are created as drafts. With "replace", an already published v<version> gets its files
+# replaced in place. Zips are kept in release.json for the 1.x updater but not listed in the body.
+# Notes: docs/release-notes/<version>/{tr,en,de}.txt (tr and en required).
+#
+# Secrets: RELEASE_APP_KEY (app private key), VT_API_KEY (optional, VirusTotal),
+# GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Drive sync).
+# Variables: RELEASE_APP_ID (app client id).
+
+on:
+  workflow_dispatch:
+    inputs:
+      public:
+        description: Also release in alptra-tv-desktop and alptra-tv-windows
+        type: boolean
+        default: false
+      replace:
+        description: Replace the files of a v<version> already published there
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Google Drive sync client, compiled in; sync is off when unset.
+env:
+  ALPTRA_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  ALPTRA_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+jobs:
+  # Fail fast before the builds: release notes exist and app tokens can be created.
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: inputs.public
+        with:
+          fetch-depth: 1
+
+      - name: Release notes exist
+        if: inputs.public
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for l in tr en; do
+            [ -f "docs/release-notes/$v/$l.txt" ] || { echo "::error::docs/release-notes/$v/$l.txt is required"; exit 1; }
+          done
+
+      - name: App token for alptra-tv-desktop
+        if: inputs.public
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: xacnio
+          repositories: alptra-tv-desktop
+          permission-contents: write
+
+      - name: App token for alptra-tv-windows
+        if: inputs.public
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: xacnio
+          repositories: alptra-tv-windows
+          permission-contents: write
+
+  windows:
+    needs: preflight
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Cache llvm-mingw
+        id: llvm-mingw
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-mingw-20251021-ucrt-x86_64
+          key: llvm-mingw-20251021-ucrt-x86_64
+
+      - name: Install llvm-mingw
+        if: steps.llvm-mingw.outputs.cache-hit != 'true'
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20251021/llvm-mingw-20251021-ucrt-x86_64.zip'
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\llvm-mingw.zip"
+          Expand-Archive "$env:RUNNER_TEMP\llvm-mingw.zip" -DestinationPath C:\ -Force
+
+      - name: Put llvm-mingw on PATH
+        run: '"C:\llvm-mingw-20251021-ucrt-x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update; rustup default stable
+          if ('${{ matrix.arch }}' -eq 'arm64') { rustup target add aarch64-pc-windows-msvc }
+          rustc --version
+
+      - name: Inno Setup
+        run: |
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -or (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
+          if (-not $iscc) { choco install innosetup -y --no-progress }
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\build-cache
+          key: build-cache-${{ matrix.arch }}-${{ hashFiles('scripts/build-portable.ps1') }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.arch }}
+
+      # arm64: MSVC arm64 headers and libraries; ring's C code needs clang (clang-cl).
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: matrix.arch == 'arm64'
+        with:
+          arch: amd64_arm64
+
+      - name: Package
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          CC_aarch64_pc_windows_msvc: C:\Program Files\LLVM\bin\clang-cl.exe
+          AR_aarch64_pc_windows_msvc: C:\Program Files\LLVM\bin\llvm-lib.exe
+        run: |
+          ./scripts/build-portable.ps1 -Arch ${{ matrix.arch }} -Cache "$env:RUNNER_TEMP\build-cache"
+          ./scripts/build-installer.ps1 -Arch ${{ matrix.arch }}
+          Get-ChildItem artifacts -File | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: |
+            artifacts/AlptraTV_*_${{ matrix.arch }}.zip
+            artifacts/AlptraTV_*_${{ matrix.arch }}_setup.exe
+          if-no-files-found: error
+
+  linux:
+    needs: preflight
+    runs-on: ubuntu-latest
+    container: rust:trixie
+    steps:
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git file pkg-config clang libclang-dev cmake \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev libasound2-dev libssl-dev libzstd-dev \
+            libusb-1.0-0-dev libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/build-cache
+          key: build-cache-linux-${{ hashFiles('scripts/build-linux.sh') }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Package
+        env:
+          CACHE: ${{ runner.temp }}/build-cache
+        run: bash scripts/build-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: artifacts/*.AppImage
+          if-no-files-found: error
+
+  macos:
+    needs: preflight
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Tools
+        run: |
+          brew install nasm pkg-config cmake || true
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache libraries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/build-cache
+          key: build-cache-macos-${{ hashFiles('scripts/build-macos.sh') }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+
+      - name: Package
+        env:
+          CACHE: ${{ runner.temp }}/build-cache
+        run: bash scripts/build-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: artifacts/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux, macos]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          fetch-tags: true
+
+      - name: Read the version
+        id: version
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $commit = (git rev-parse --short=7 HEAD).Trim()
+          $tag = "v$version-$commit"
+          $release = [string]::IsNullOrWhiteSpace((git tag --list $tag) -join '')
+          "version=$version" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "commit=$commit" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "tag=$tag" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "release=$($release.ToString().ToLower())" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Driver source and checksums
+        run: |
+          $sha = (git -C driver rev-parse --short=7 HEAD).Trim()
+          git -C driver archive --format=zip --prefix=usb-dvbs2-driver/ -o "../artifacts/usb-dvbs2-driver-source-$sha.zip" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
+          Get-ChildItem artifacts -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+          Get-Content artifacts/SHA256SUMS.txt
+
+      - name: Publish the release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create ${{ steps.version.outputs.tag }} (Get-ChildItem artifacts -File).FullName
+          --target ${{ github.sha }}
+          --title "Alptra TV ${{ steps.version.outputs.version }} (${{ steps.version.outputs.commit }})"
+          --generate-notes
+
+      # --- download repositories ---
+
+      - name: Public files and VirusTotal
+        if: inputs.public
+        shell: bash
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          VT_OK: ${{ runner.temp }}/vt-ok.txt
+        run: |
+          mkdir -p public public-windows
+          cp artifacts/AlptraTV_*.zip artifacts/AlptraTV_*_setup.exe public-windows/
+          cp public-windows/* artifacts/AlptraTV_*.AppImage artifacts/AlptraTV_*_universal.dmg public/
+          (cd public && sha256sum AlptraTV_* > SHA256SUMS.txt)
+          (cd public-windows && sha256sum AlptraTV_* > SHA256SUMS.txt)
+          cat public/SHA256SUMS.txt
+          bash scripts/virustotal.sh public/AlptraTV_*_setup.exe public/AlptraTV_*.AppImage public/AlptraTV_*.dmg
+
+      - name: Manifests and bodies
+        if: inputs.public
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          VT_OK: ${{ runner.temp }}/vt-ok.txt
+        run: |
+          $commit = (git rev-parse HEAD).Trim()
+          python scripts/release-manifest.py public $env:VERSION $commit "docs/release-notes/$env:VERSION" $env:VT_OK xacnio/alptra-tv-desktop
+          if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (desktop)' }
+          python scripts/release-manifest.py public-windows $env:VERSION $commit "docs/release-notes/$env:VERSION" $env:VT_OK xacnio/alptra-tv-windows
+          if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (windows)' }
+          foreach ($m in 'release.json', 'release-linux.json', 'release-macos.json') {
+            if (-not (Test-Path "public/$m")) { throw "public/$m was not written" }
+          }
+          if (-not (Test-Path public-windows/release.json)) { throw 'public-windows/release.json was not written' }
+          foreach ($a in 'x64', 'arm64') {
+            if (-not (Test-Path "public-windows/AlptraTV_$($env:VERSION)_$($a)_setup.exe")) { throw "the $a installer is missing" }
+          }
+          Get-ChildItem public, public-windows | Format-Table Directory, Name, Length
+
+      - name: App token for alptra-tv-desktop
+        id: desktop
+        if: inputs.public
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: xacnio
+          repositories: alptra-tv-desktop
+          permission-contents: write
+
+      - name: App token for alptra-tv-windows
+        id: windows
+        if: inputs.public
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: xacnio
+          repositories: alptra-tv-windows
+          permission-contents: write
+
+      - name: Releases in the download repositories
+        if: inputs.public
+        env:
+          DESKTOP_TOKEN: ${{ steps.desktop.outputs.token }}
+          WINDOWS_TOKEN: ${{ steps.windows.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          $tag = "v$env:VERSION"
+          $targets = @(
+            @{ Repo = 'xacnio/alptra-tv-desktop'; Folder = 'public'; Token = $env:DESKTOP_TOKEN },
+            @{ Repo = 'xacnio/alptra-tv-windows'; Folder = 'public-windows'; Token = $env:WINDOWS_TOKEN }
+          )
+          foreach ($t in $targets) {
+            $env:GH_TOKEN = $t.Token
+            # Upload packages before manifests so release.json never references a missing file.
+            $all = Get-ChildItem $t.Folder -File | Where-Object Name -ne body.md
+            $files = @(($all | Where-Object Extension -ne '.json').FullName) + @(($all | Where-Object Extension -eq '.json').FullName)
+            $draft = gh release view $tag --repo $t.Repo --json isDraft --jq .isDraft 2>$null
+            if ($LASTEXITCODE -eq 0 -and $draft -ne 'true') {
+              if ($env:REPLACE -ne 'true') { throw "$tag is already published in $($t.Repo); run with replace to renew its files" }
+              # Published: replace files in place and delete assets no longer produced.
+              gh release upload $tag $files --repo $t.Repo --clobber
+              if ($LASTEXITCODE -ne 0) { throw "upload failed in $($t.Repo)" }
+              $keep = $all.Name
+              foreach ($old in (gh release view $tag --repo $t.Repo --json assets --jq '.assets[].name')) {
+                if ($keep -notcontains $old) { gh release delete-asset $tag $old --repo $t.Repo --yes }
+              }
+              gh release edit $tag --repo $t.Repo --notes-file "$($t.Folder)/body.md"
+              if ($LASTEXITCODE -ne 0) { throw "could not update the body in $($t.Repo)" }
+              "Renewed: https://github.com/$($t.Repo)/releases/tag/$tag" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+              continue
+            }
+            # Replace a draft left by an earlier run.
+            if ($LASTEXITCODE -eq 0) {
+              gh release delete $tag --repo $t.Repo --yes
+              if ($LASTEXITCODE -ne 0) { throw "could not delete the old draft in $($t.Repo)" }
+            }
+            gh release create $tag $files --repo $t.Repo --draft --title "Alptra TV $env:VERSION" --notes-file "$($t.Folder)/body.md"
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed in $($t.Repo)" }
+            "Draft: https://github.com/$($t.Repo)/releases (publish it there)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          }

@@ -1,0 +1,80 @@
+//! Window side of a channel search or operator list read: lending the receiver to the page and taking it
+//! back, and reloading the lists the page wrote.
+
+use std::sync::Arc;
+
+use alptra_engine::daemon::TunerDaemonClient;
+use gpui::Context;
+
+use crate::app::rows::Row;
+use crate::app::AlptraApp;
+use crate::i18n::t;
+
+/// What was playing before a search took the receiver.
+#[derive(Default)]
+pub struct SearchHold {
+    pub running: bool,
+    pub before: Option<Row>,
+}
+
+impl AlptraApp {
+    /// A search holds the receiver.
+    pub(in crate::app) fn search_running(&self) -> bool {
+        self.settings_host.search.running
+    }
+
+    /// Lends the receiver to a search; returns the reason as text when it cannot.
+    pub(in crate::app) fn begin_search(&mut self, cx: &mut Context<Self>) -> Result<Arc<TunerDaemonClient>, String> {
+        let Some(daemon) = self.tv.daemon.clone().filter(|d| d.is_running()) else {
+            return Err(t("The receiver is not running yet.").to_owned());
+        };
+        if self.tkgs_check_in_progress() {
+            return Err(t("TKGS is being checked now.").to_owned());
+        }
+        if self.recording {
+            return Err(t("A recording is running. A search would cut it short.").to_owned());
+        }
+        // The search retunes the dish, so it is live from here on.
+        self.tv.carrier_let = false;
+        self.settings_host.search.running = true;
+        self.settings_host.search.before = self.tv.current.clone();
+        self.set_receiver_exclusive(true);
+        self.take_receiver_from_clients("a search", cx);
+        // The stream under the player is about to switch carriers; an internet channel keeps playing.
+        if self.tv.current.as_ref().is_some_and(|row| !row.is_iptv()) {
+            self.tv.next_generation();
+            self.drop_player();
+            self.tv.picture_ready = false;
+        }
+        cx.notify();
+        log::info!(
+            "search: the receiver was given up{}",
+            self.tv.current.as_ref().map(|c| format!(", was on {}", c.name)).unwrap_or_default()
+        );
+        Ok(daemon)
+    }
+
+    /// Takes the receiver back and returns to what was playing.
+    pub(in crate::app) fn end_search(&mut self, cx: &mut Context<Self>) {
+        log::info!("search: the receiver comes back");
+        self.settings_host.search.running = false;
+        self.set_receiver_exclusive(false);
+        let before = self.settings_host.search.before.take();
+        match before {
+            Some(row) if !row.is_iptv() => self.open_channel(row, "search over", cx),
+            _ => {
+                if self.tv.current.as_ref().is_none_or(|c| c.is_iptv()) {
+                    self.release_carrier("the receiver search ended without a satellite channel");
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reloads the list a search or the operator list wrote.
+    pub(in crate::app) fn channels_changed(&mut self, cx: &mut Context<Self>) {
+        let keep = self.tv.current.as_ref().map(|c| c.key.clone());
+        self.reload_lists(keep, cx);
+        self.notify_sync_of_channel_list();
+    }
+}

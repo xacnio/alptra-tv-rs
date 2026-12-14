@@ -1,0 +1,170 @@
+[package]
+name = "alptra-tv"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "alptra-tv-app"
+path = "src/main.rs"
+
+[dependencies]
+alptra-engine = { path = "crates/alptra-engine" }
+alptra-player = { path = "crates/alptra-player" }
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures = "0.3"
+gpui = { version = "=0.2.2", default-features = false }
+image = "0.25"
+log.workspace = true
+qrcode = { version = "0.14", default-features = false }
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+url.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "wayland", "x11"] }
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Blade renderer on Metal.
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade"] }
+tray-icon = "=0.23.1"
+
+[target.'cfg(unix)'.dependencies]
+chrono-tz = "0.10"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-future = "0.2"
+webview2-com = "0.38"
+tray-icon = "=0.23.1"
+windows = { workspace = true, features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_Security",
+    "Win32_System_WinRT",
+    "Security_Credentials_UI",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[dev-dependencies]
+rusqlite.workspace = true
+
+[workspace]
+resolver = "2"
+members = [".", "crates/alptra-engine", "crates/alptra-frames", "crates/alptra-player", "crates/alptra-web"]
+
+[workspace.package]
+version = "2.0.1"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+ureq = { version = "2", features = ["json", "gzip", "cookies"] }
+regex = "1"
+base64 = "0.22"
+sha2 = "0.10"
+flate2 = "1"
+quick-xml = "0.37"
+url = "2"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+encoding_rs = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+log = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+socket2 = { version = "0.6", features = ["all"] }
+windows = { version = "0.61", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_System_Registry",
+    "Win32_System_Time",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_NetworkListManager",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+] }
+
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+xattr = { path = "vendor/xattr" }
+
+# Optimise dependencies in debug builds (unoptimised UI rendering stutters); workspace crates stay unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Image decoders at full optimisation in debug builds; unoptimised decoding is too slow.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = true
