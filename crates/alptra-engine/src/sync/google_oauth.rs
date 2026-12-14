@@ -7,7 +7,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -50,15 +50,32 @@ impl fmt::Display for SyncAuthError {
 
 impl std::error::Error for SyncAuthError {}
 
-// Desktop OAuth client, set at build time. Sync is off while either is empty.
-pub const CLIENT_ID: &str = build_env(option_env!("ALPTRA_GOOGLE_CLIENT_ID"));
-pub const CLIENT_SECRET: &str = build_env(option_env!("ALPTRA_GOOGLE_CLIENT_SECRET"));
+// Desktop OAuth client, set at build time and masked by build.rs. Sync is off while either is empty.
+include!(concat!(env!("OUT_DIR"), "/oauth_client.rs"));
 
-const fn build_env(value: Option<&'static str>) -> &'static str {
-    match value {
-        Some(v) => v,
-        None => "",
-    }
+fn client_id() -> &'static str {
+    static VALUE: OnceLock<String> = OnceLock::new();
+    VALUE.get_or_init(|| unmask(CLIENT_ID_SEED, CLIENT_ID_DATA))
+}
+
+fn client_secret() -> &'static str {
+    static VALUE: OnceLock<String> = OnceLock::new();
+    VALUE.get_or_init(|| unmask(CLIENT_SECRET_SEED, CLIENT_SECRET_DATA))
+}
+
+// Same xorshift keystream as build.rs.
+fn unmask(seed: u64, data: &[u8]) -> String {
+    let mut x = std::hint::black_box(seed) | 1;
+    let bytes = data
+        .iter()
+        .map(|b| {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            b ^ (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8
+        })
+        .collect();
+    String::from_utf8(bytes).unwrap_or_default()
 }
 
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
@@ -77,7 +94,7 @@ pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 pub fn is_configured() -> bool {
-    !CLIENT_ID.is_empty() && !CLIENT_SECRET.is_empty()
+    !client_id().is_empty() && !client_secret().is_empty()
 }
 
 /// The token read once and kept: whether sync can run is asked at every change, often on the window's thread.
@@ -182,8 +199,8 @@ impl GoogleOAuth {
             &self.http,
             &[
                 ("refresh_token", refresh.as_str()),
-                ("client_id", CLIENT_ID),
-                ("client_secret", CLIENT_SECRET),
+                ("client_id", client_id()),
+                ("client_secret", client_secret()),
                 ("grant_type", "refresh_token"),
             ],
             &|| self.vault.write(None),
@@ -226,7 +243,7 @@ fn authorize(
     let url = format!(
         "{AUTHORIZE_ENDPOINT}?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={challenge}\
          &code_challenge_method=S256&state={state}{access}",
-        segment(CLIENT_ID),
+        segment(client_id()),
         segment(&redirect),
         segment(scope),
     );
@@ -245,8 +262,8 @@ fn authorize(
         http,
         &[
             ("code", code.as_str()),
-            ("client_id", CLIENT_ID),
-            ("client_secret", CLIENT_SECRET),
+            ("client_id", client_id()),
+            ("client_secret", client_secret()),
             ("redirect_uri", redirect.as_str()),
             ("grant_type", "authorization_code"),
             ("code_verifier", verifier.as_str()),
@@ -479,6 +496,12 @@ fn fill_random(bytes: &mut [u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masked_client_round_trips() {
+        assert_eq!(client_id(), option_env!("ALPTRA_GOOGLE_CLIENT_ID").unwrap_or(""));
+        assert_eq!(client_secret(), option_env!("ALPTRA_GOOGLE_CLIENT_SECRET").unwrap_or(""));
+    }
 
     #[test]
     fn query_and_encoding() {

@@ -112,6 +112,33 @@ Without them the app builds and runs normally, with sync turned off.
 | `vendor/` | Patched third-party crates |
 | `packaging/`, `scripts/` | Installers and build scripts |
 
+## Credits
+
+Alptra TV is built on these projects:
+
+| Project | Used for | License |
+| --- | --- | --- |
+| [GPUI](https://github.com/zed-industries/zed) | UI framework | Apache-2.0 |
+| [FFmpeg](https://ffmpeg.org) ([builds](https://github.com/BtbN/FFmpeg-Builds)) | Demuxing and decoding | LGPL |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube streams | Unlicense |
+| [bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) | YouTube PO tokens | GPL-3.0 |
+| [usb-dvbs2-driver](https://github.com/xacnio/usb-dvbs2-driver) | USB receiver driver and daemon | GPL-2.0 |
+| [libusb](https://github.com/libusb/libusb) | USB access | LGPL-2.1 |
+| [libwdi](https://github.com/pbatard/libwdi) | Windows driver install | LGPL-3.0 |
+| [libdvbcsa](https://code.videolan.org/videolan/libdvbcsa) | Descrambling | GPL-2.0 |
+| [SQLite](https://sqlite.org) | Databases | Public domain |
+| [Lucide](https://github.com/lucide-icons/lucide) | Icons | ISC |
+| [Manrope](https://github.com/sharanda/manrope) | Font | OFL-1.1 |
+| [tv-logos](https://github.com/tv-logo/tv-logos) | Channel logos | CC BY-SA / CC BY-NC-SA |
+| [iptv-org](https://github.com/iptv-org/api) | Channel database | Unlicense |
+
+Data services: [TMDB](https://www.themoviedb.org) and [OMDb](https://www.omdbapi.com) for film details,
+[SponsorBlock](https://sponsor.ajay.app) for skipping sponsored segments.
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Channel logos are trademarks of their owners and are shown only to identify channels.
+Alptra TV is not affiliated with any broadcaster or platform it can play.
+
 ## Contributing
 
 Issues and pull requests are welcome. Please run `cargo test --workspace` before opening a pull request.
