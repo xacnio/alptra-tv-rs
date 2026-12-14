@@ -1,6 +1,0 @@
-• Alptra TV ist jetzt Open Source (GPL-3.0): github.com/xacnio/alptra-tv-rs
-• Fernbedienung: Die Pfeiltasten erreichen die Filter der Senderliste, die Steuerleiste und die Menüs; OK blendet die Liste aus
-• Kick-Sender öffnen wieder, und Kick und Twitch wechseln gleich nach dem Start zum besten Bild
-• Qualitätsmenü für Kick, Twitch und YouTube, bei YouTube mit Codec-Auswahl
-• Die Steuerleiste passt in schmale Fenster, lange Titel laufen durch
-• Der Lautstärkeregler erreicht 100 %

@@ -9,7 +9,7 @@ name: release
 #   xacnio/alptra-tv-windows  Windows files and release.json (polled by the 1.x updater)
 # New versions are created as drafts. With "replace", an already published v<version> gets its files
 # replaced in place. Zips are kept in release.json for the 1.x updater but not listed in the body.
-# Notes: docs/release-notes/<version>/{tr,en,de}.txt (tr and en required).
+# Notes: the notes_tr, notes_en (required with "public") and notes_de inputs; a literal backslash-n starts a new line.
 #
 # Secrets: RELEASE_APP_KEY (app private key), VT_API_KEY (optional, VirusTotal),
 # GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Drive sync).
@@ -26,6 +26,15 @@ on:
         description: Replace the files of a v<version> already published there
         type: boolean
         default: false
+      notes_tr:
+        description: Release notes, Turkish (required with public)
+        type: string
+      notes_en:
+        description: Release notes, English (required with public)
+        type: string
+      notes_de:
+        description: Release notes, German
+        type: string
 
 permissions:
   contents: write
@@ -40,22 +49,18 @@ env:
   ALPTRA_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
 jobs:
-  # Fail fast before the builds: release notes exist and app tokens can be created.
+  # Fail fast before the builds: release notes are given and app tokens can be created.
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Release notes given
         if: inputs.public
-        with:
-          fetch-depth: 1
-
-      - name: Release notes exist
-        if: inputs.public
+        env:
+          NOTES_TR: ${{ inputs.notes_tr }}
+          NOTES_EN: ${{ inputs.notes_en }}
         run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          for l in tr en; do
-            [ -f "docs/release-notes/$v/$l.txt" ] || { echo "::error::docs/release-notes/$v/$l.txt is required"; exit 1; }
-          done
+          [ -n "$NOTES_TR" ] || { echo "::error::notes_tr is required"; exit 1; }
+          [ -n "$NOTES_EN" ] || { echo "::error::notes_en is required"; exit 1; }
 
       - name: App token for alptra-tv-desktop
         if: inputs.public
@@ -307,11 +312,20 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           VT_OK: ${{ runner.temp }}/vt-ok.txt
+          NOTES_TR: ${{ inputs.notes_tr }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_DE: ${{ inputs.notes_de }}
         run: |
+          $notes = Join-Path $env:RUNNER_TEMP 'notes'
+          New-Item -ItemType Directory -Force $notes | Out-Null
+          foreach ($l in 'tr', 'en', 'de') {
+            $text = [Environment]::GetEnvironmentVariable("NOTES_$($l.ToUpper())")
+            if ($text) { [IO.File]::WriteAllText("$notes/$l.txt", $text.Replace('\n', "`n").Trim()) }
+          }
           $commit = (git rev-parse HEAD).Trim()
-          python scripts/release-manifest.py public $env:VERSION $commit "docs/release-notes/$env:VERSION" $env:VT_OK xacnio/alptra-tv-desktop
+          python scripts/release-manifest.py public $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-desktop
           if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (desktop)' }
-          python scripts/release-manifest.py public-windows $env:VERSION $commit "docs/release-notes/$env:VERSION" $env:VT_OK xacnio/alptra-tv-windows
+          python scripts/release-manifest.py public-windows $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-windows
           if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (windows)' }
           foreach ($m in 'release.json', 'release-linux.json', 'release-macos.json') {
             if (-not (Test-Path "public/$m")) { throw "public/$m was not written" }

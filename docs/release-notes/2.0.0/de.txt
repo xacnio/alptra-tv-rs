@@ -1,4 +1,0 @@
-• Alptra TV ist neu geschrieben, mit neuem Aussehen
-• Jetzt neben Windows auch für Linux (AppImage) und macOS (Apple silicon und Intel)
-• Updates werden auf jedem System mit einem Klick unter Einstellungen > Updates geladen und installiert
-• Einstellungen, Senderlisten, Aufnahmen und Synchronisierung werden aus 1.x übernommen

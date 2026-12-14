@@ -1,6 +1,0 @@
-• Alptra TV is now open source (GPL-3.0): github.com/xacnio/alptra-tv-rs
-• Remote control: the arrows reach the channel list's filters, the control bar and menus; OK hides the list
-• Kick channels open again, and Kick and Twitch move to the best picture right after starting
-• Quality menu for Kick, Twitch and YouTube, with a choice of codec on YouTube
-• The control bar fits narrow windows, and long titles scroll
-• The volume slider reaches 100%

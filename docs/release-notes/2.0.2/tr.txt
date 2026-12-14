@@ -1,6 +1,0 @@
-• Alptra TV artık açık kaynak (GPL-3.0): github.com/xacnio/alptra-tv-rs
-• Kumanda: oklarla kanal listesinin filtrelerine, kontrol çubuğuna ve menülere geçiliyor; OK listeyi gizliyor
-• Kick kanalları yeniden açılıyor; Kick ve Twitch açıldıktan hemen sonra en iyi görüntüye geçiyor
-• Kick, Twitch ve YouTube için kalite menüsü; YouTube'da codec seçimi de var
-• Kontrol çubuğu dar pencerelere sığıyor, uzun başlıklar kayarak gösteriliyor
-• Ses çubuğu %100'e ulaşıyor
