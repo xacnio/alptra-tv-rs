@@ -1,10 +1,10 @@
 name: release
 
 # Manual run. Builds Windows installers and zips (x64, arm64), the Linux AppImage (x86_64) and the macOS
-# dmg (universal), plus driver source and SHA-256 sums, and publishes release v<version>-<commit> here
-# unless it already exists.
+# dmg (universal), plus driver source and SHA-256 sums. Without "public" they go to a prerelease
+# v<version>-<commit> here, unless it already exists.
 #
-# With "public", the files are also released by the "Alptra Release" GitHub App to:
+# With "public", v<version> is released here and, by the "Alptra Release" GitHub App, to:
 #   xacnio/alptra-tv-desktop  all files plus release.json, release-linux.json, release-macos.json
 #   xacnio/alptra-tv-windows  Windows files and release.json (polled by the 1.x updater)
 # New versions are created as drafts. With "replace", an already published v<version> gets its files
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       public:
-        description: Also release in alptra-tv-desktop and alptra-tv-windows
+        description: Release v<version> here, in alptra-tv-desktop and alptra-tv-windows
         type: boolean
         default: false
       replace:
@@ -275,15 +275,15 @@ jobs:
           } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
           Get-Content artifacts/SHA256SUMS.txt
 
-      - name: Publish the release
-        if: steps.version.outputs.release == 'true'
+      - name: Test build prerelease
+        if: steps.version.outputs.release == 'true' && !inputs.public
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create ${{ steps.version.outputs.tag }} (Get-ChildItem artifacts -File).FullName
           --target ${{ github.sha }}
           --title "Alptra TV ${{ steps.version.outputs.version }} (${{ steps.version.outputs.commit }})"
-          --generate-notes
+          --generate-notes --prerelease
 
       # --- download repositories ---
 
@@ -349,18 +349,22 @@ jobs:
         env:
           DESKTOP_TOKEN: ${{ steps.desktop.outputs.token }}
           WINDOWS_TOKEN: ${{ steps.windows.outputs.token }}
+          SOURCE_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           REPLACE: ${{ inputs.replace }}
         run: |
           $tag = "v$env:VERSION"
           $targets = @(
             @{ Repo = 'xacnio/alptra-tv-desktop'; Folder = 'public'; Token = $env:DESKTOP_TOKEN },
-            @{ Repo = 'xacnio/alptra-tv-windows'; Folder = 'public-windows'; Token = $env:WINDOWS_TOKEN }
+            @{ Repo = 'xacnio/alptra-tv-windows'; Folder = 'public-windows'; Token = $env:WINDOWS_TOKEN },
+            @{ Repo = '${{ github.repository }}'; Folder = 'public'; Token = $env:SOURCE_TOKEN; Source = $true }
           )
           foreach ($t in $targets) {
             $env:GH_TOKEN = $t.Token
             # Upload packages before manifests so release.json never references a missing file.
             $all = Get-ChildItem $t.Folder -File | Where-Object Name -ne body.md
+            # Update manifests belong to the download repositories only.
+            if ($t.Source) { $all = $all | Where-Object Extension -ne '.json' }
             $files = @(($all | Where-Object Extension -ne '.json').FullName) + @(($all | Where-Object Extension -eq '.json').FullName)
             $draft = gh release view $tag --repo $t.Repo --json isDraft --jq .isDraft 2>$null
             if ($LASTEXITCODE -eq 0 -and $draft -ne 'true') {
@@ -382,7 +386,8 @@ jobs:
               gh release delete $tag --repo $t.Repo --yes
               if ($LASTEXITCODE -ne 0) { throw "could not delete the old draft in $($t.Repo)" }
             }
-            gh release create $tag $files --repo $t.Repo --draft --title "Alptra TV $env:VERSION" --notes-file "$($t.Folder)/body.md"
+            $target = if ($t.Source) { @('--target', '${{ github.sha }}') } else { @() }
+            gh release create $tag $files @target --repo $t.Repo --draft --title "Alptra TV $env:VERSION" --notes-file "$($t.Folder)/body.md"
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed in $($t.Repo)" }
             "Draft: https://github.com/$($t.Repo)/releases (publish it there)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
           }
