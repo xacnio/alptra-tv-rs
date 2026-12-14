@@ -5,42 +5,78 @@
 <h1 align="center">Alptra TV</h1>
 
 <p align="center">
-  A desktop TV app for satellite and internet channels: Windows, Linux and macOS.
+  Satellite and IPTV player for Windows, Linux and macOS.<br>
+  <a href="https://alptra.xacnio.dev">Website</a> ·
+  <a href="https://github.com/xacnio/alptra-tv-desktop/releases/latest">Download</a> ·
+  <a href="https://apps.microsoft.com/detail/9NX6G6PXDHKC">Microsoft Store</a> ·
+  <a href="#building">Building</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xacnio/alptra-tv-desktop/releases/latest">Download</a> ·
-  <a href="#building">Building</a> ·
-  <a href="#license">License</a>
+  <img src="docs/screenshots/watching.webp" width="49%" alt="Watching a channel">
+  <img src="docs/screenshots/guide.webp" width="49%" alt="Programme guide">
 </p>
 
-![Live TV](docs/screenshots/live-tv.png)
+<details>
+<summary>More screenshots</summary>
+<p align="center">
+  <img src="docs/screenshots/films.webp" width="49%" alt="Films and series">
+  <img src="docs/screenshots/channel-manager.webp" width="49%" alt="Channel manager">
+  <img src="docs/screenshots/radio.webp" width="49%" alt="Radio">
+  <img src="docs/screenshots/recordings.webp" width="49%" alt="Recordings">
+</p>
+</details>
+
+<p align="center">
+  <a href="https://github.com/xacnio/alptra-tv-desktop/releases/latest"><img src="docs/screenshots/badge-github.png" height="60" alt="Get it on GitHub"></a>
+  <a href="https://apps.microsoft.com/detail/9NX6G6PXDHKC"><img src="docs/screenshots/badge-store-en-us.svg" height="60" alt="Get it from Microsoft"></a>
+</p>
 
 ## Features
 
-- **Satellite TV** on a USB DVB-S/S2 receiver: channel scan, TKGS, CAM/CAMD, teletext, DVB subtitles, signal meter.
-- **Internet TV**: M3U and Xtream Codes lists, XMLTV guide, catch-up, timeshift.
-- **YouTube, Twitch and Kick** channels as live channels, with quality selection.
-- **Films and series** from Xtream sources, with TMDB/OMDb details.
-- **Programme guide**, quick search and favourites across every source.
-- **Recording**, scheduled from the guide or started by hand.
-- **Multi-view** and picture-in-picture.
-- **Sharing**: watch another computer's receiver over the local network.
-- **Sync** of favourites, lists and settings through Google Drive (app data folder only).
-- **Remote control** and keyboard navigation for living-room use.
-- English, Turkish and German.
+| Feature | Windows | Linux | macOS |
+|---|:---:|:---:|:---:|
+| Satellite TV from a USB receiver (DVB-S/S2, channel scan, blind scan) | ✅ | ✅ | ✅ |
+| SAT>IP receivers | ✅ | ✅ | ✅ |
+| Sharing your USB receiver on your home network or over the internet | ✅ | ✅ | ✅ |
+| M3U and Xtream Codes playlists, in one list with satellite channels | ✅ | ✅ | ✅ |
+| Programme guide (broadcast and XMLTV) and teletext | ✅ | ✅ | ✅ |
+| Several channels at once | ✅ | ✅ | ✅ |
+| Recording, scheduled recording, pausing and rewinding live TV | ✅ | ✅ | ✅ |
+| Film and series library, radio, channel manager | ✅ | ✅ | ✅ |
+| YouTube, Twitch and Kick channels | ✅ | ✅ | ✅ |
+| YouTube's "not a robot" check inside the app | ✅ | ✅ ¹ | ✅ |
+| Text subtitles in your own design | ✅ | ✅ | ✅ |
+| Picture subtitles in your own design | ✅ | ❌ ² | ❌ ² |
+| Remote controls (USB IR receivers) | ✅ | ✅ | ❌ |
+| Hardware video decoding | ✅ | ✅ | ✅ |
+| Picture in picture, window without a frame | ✅ | ⚠️ ³ | ⚠️ ³ |
+| Sync through Google Drive | ✅ | ✅ | ✅ |
+| Icon in the notification area / menu bar, starting with the system | ✅ | ✅ | ✅ |
+| Installing an update in one click | ✅ | ✅ | ✅ |
 
-![Guide](docs/screenshots/guide.png)
+✅ available · ⚠️ limited · ❌ not available
+
+1. Needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`).
+2. Subtitles broadcast as pictures can't be turned into text there, so they keep their own look.
+3. Only the picture is shown; the window isn't made small, kept on top or kept in the picture's shape.
+
+The app is in English, Turkish and German.
 
 ## Download
 
-Releases are published at [alptra-tv-desktop](https://github.com/xacnio/alptra-tv-desktop/releases/latest):
+Get the files from the [latest release](https://github.com/xacnio/alptra-tv-desktop/releases/latest)
+(also attached to this repository's releases):
 
-| System | Package |
-| --- | --- |
-| Windows 10/11 (x64, arm64) | Installer or portable zip |
-| Linux (x86_64) | AppImage |
-| macOS 13+ (Apple silicon, Intel) | Universal dmg |
+| File | For |
+|---|---|
+| `AlptraTV_<version>_x64_setup.exe` | Windows 10 (2004) or later, most PCs (Intel, AMD) |
+| `AlptraTV_<version>_arm64_setup.exe` | Windows on ARM (Snapdragon) |
+| `AlptraTV_<version>_x86_64.AppImage` | 64-bit Linux |
+| `AlptraTV_<version>_universal.dmg` | macOS 13 or later, Apple silicon and Intel |
+
+The files aren't code-signed: on Windows click **More info → Run anyway**, on macOS right click → **Open**.
+Install notes for each system are in the [alptra-tv-desktop README](https://github.com/xacnio/alptra-tv-desktop#download).
 
 ## Supported receivers
 
@@ -142,6 +178,9 @@ Alptra TV is not affiliated with any broadcaster or platform it can play.
 ## Contributing
 
 Issues and pull requests are welcome. Please run `cargo test --workspace` before opening a pull request.
+
+Questions or ideas: [open an issue](https://github.com/xacnio/alptra-tv-rs/issues) or write to
+[alptra@xacnio.dev](mailto:alptra@xacnio.dev). Support the project: [Buy Me a Coffee](https://buymeacoffee.com/xacnio)
 
 ## License
 
