@@ -5,21 +5,17 @@ name: release
 # v<version>-<commit> here, unless it already exists.
 #
 # With "public", v<version> is released here with all files plus release.json, release-linux.json and
-# release-macos.json (read by the app's updater), and by the "Alptra Release" GitHub App to:
-#   xacnio/alptra-tv-windows  Windows files and release.json (polled by the 1.x updater)
-# New versions are created as drafts. With "replace", an already published v<version> gets its files
-# replaced in place. Zips are kept in release.json for the 1.x updater but not listed in the body.
+# release-macos.json (read by the app's updater). New versions are created as drafts. With "replace",
+# an already published v<version> gets its files replaced in place.
 # Notes: the notes_tr, notes_en (required with "public") and notes_de inputs; a literal backslash-n starts a new line.
 #
-# Secrets: RELEASE_APP_KEY (app private key), VT_API_KEY (optional, VirusTotal),
-# GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Drive sync).
-# Variables: RELEASE_APP_ID (app client id).
+# Secrets: VT_API_KEY (optional, VirusTotal), GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Drive sync).
 
 on:
   workflow_dispatch:
     inputs:
       public:
-        description: Release v<version> here and in alptra-tv-windows
+        description: Release v<version> (draft)
         type: boolean
         default: false
       replace:
@@ -49,7 +45,7 @@ env:
   ALPTRA_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
 jobs:
-  # Fail fast before the builds: release notes are given and app tokens can be created.
+  # Fail fast before the builds: release notes are given.
   preflight:
     runs-on: ubuntu-latest
     steps:
@@ -61,16 +57,6 @@ jobs:
         run: |
           [ -n "$NOTES_TR" ] || { echo "::error::notes_tr is required"; exit 1; }
           [ -n "$NOTES_EN" ] || { echo "::error::notes_en is required"; exit 1; }
-
-      - name: App token for alptra-tv-windows
-        if: inputs.public
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_KEY }}
-          owner: xacnio
-          repositories: alptra-tv-windows
-          permission-contents: write
 
   windows:
     needs: preflight
@@ -280,7 +266,6 @@ jobs:
           --title "Alptra TV ${{ steps.version.outputs.version }} (${{ steps.version.outputs.commit }})"
           --generate-notes --prerelease
 
-      # --- download repositories ---
 
       - name: Public files and VirusTotal
         if: inputs.public
@@ -289,11 +274,9 @@ jobs:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
           VT_OK: ${{ runner.temp }}/vt-ok.txt
         run: |
-          mkdir -p public public-windows
-          cp artifacts/AlptraTV_*.zip artifacts/AlptraTV_*_setup.exe public-windows/
-          cp public-windows/* artifacts/AlptraTV_*.AppImage artifacts/AlptraTV_*_universal.dmg public/
+          mkdir -p public
+          cp artifacts/AlptraTV_*.zip artifacts/AlptraTV_*_setup.exe artifacts/AlptraTV_*.AppImage artifacts/AlptraTV_*_universal.dmg public/
           (cd public && sha256sum AlptraTV_* > SHA256SUMS.txt)
-          (cd public-windows && sha256sum AlptraTV_* > SHA256SUMS.txt)
           cat public/SHA256SUMS.txt
           bash scripts/virustotal.sh public/AlptraTV_*_setup.exe public/AlptraTV_*.AppImage public/AlptraTV_*.dmg
 
@@ -315,39 +298,23 @@ jobs:
           $commit = (git rev-parse HEAD).Trim()
           python scripts/release-manifest.py public $env:VERSION $commit $notes $env:VT_OK $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (source)' }
-          python scripts/release-manifest.py public-windows $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-windows
-          if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (windows)' }
           foreach ($m in 'release.json', 'release-linux.json', 'release-macos.json') {
             if (-not (Test-Path "public/$m")) { throw "public/$m was not written" }
           }
-          if (-not (Test-Path public-windows/release.json)) { throw 'public-windows/release.json was not written' }
           foreach ($a in 'x64', 'arm64') {
-            if (-not (Test-Path "public-windows/AlptraTV_$($env:VERSION)_$($a)_setup.exe")) { throw "the $a installer is missing" }
+            if (-not (Test-Path "public/AlptraTV_$($env:VERSION)_$($a)_setup.exe")) { throw "the $a installer is missing" }
           }
-          Get-ChildItem public, public-windows | Format-Table Directory, Name, Length
+          Get-ChildItem public | Format-Table Directory, Name, Length
 
-      - name: App token for alptra-tv-windows
-        id: windows
-        if: inputs.public
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_KEY }}
-          owner: xacnio
-          repositories: alptra-tv-windows
-          permission-contents: write
-
-      - name: Releases in the download repositories
+      - name: Draft release
         if: inputs.public
         env:
-          WINDOWS_TOKEN: ${{ steps.windows.outputs.token }}
           SOURCE_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           REPLACE: ${{ inputs.replace }}
         run: |
           $tag = "v$env:VERSION"
           $targets = @(
-            @{ Repo = 'xacnio/alptra-tv-windows'; Folder = 'public-windows'; Token = $env:WINDOWS_TOKEN },
             @{ Repo = '${{ github.repository }}'; Folder = 'public'; Token = $env:SOURCE_TOKEN; Source = $true }
           )
           foreach ($t in $targets) {
