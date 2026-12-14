@@ -24,9 +24,9 @@ use crate::theme::Palette;
 
 // --- model: GitHub listings and release.json; no network ---
 
-pub const REPOSITORY: &str = "xacnio/alptra-tv-desktop";
-pub const RELEASES_URL: &str = "https://api.github.com/repos/xacnio/alptra-tv-desktop/releases?per_page=30";
-pub const DOWNLOAD_PAGE: &str = "https://github.com/xacnio/alptra-tv-desktop/releases/latest";
+pub const REPOSITORY: &str = "xacnio/alptra-tv-rs";
+pub const RELEASES_URL: &str = "https://api.github.com/repos/xacnio/alptra-tv-rs/releases?per_page=30";
+pub const DOWNLOAD_PAGE: &str = "https://github.com/xacnio/alptra-tv-rs/releases/latest";
 
 /// Platforms a release has files for, each with its own manifest. release.json stays the Windows one, since
 /// released versions read it.
@@ -1508,7 +1508,7 @@ mod tests {
         let linux = package_manifest("linux", "x64", "AlptraTV_2.0.1_x86_64.AppImage");
         let info = parse_manifest(&linux, "v2.0.1", Platform::Linux).expect("a valid Linux manifest");
         let package = info.files["x64"].setup.as_ref().unwrap();
-        assert_eq!(package.url, "https://github.com/xacnio/alptra-tv-desktop/releases/download/v2.0.1/AlptraTV_2.0.1_x86_64.AppImage");
+        assert_eq!(package.url, "https://github.com/xacnio/alptra-tv-rs/releases/download/v2.0.1/AlptraTV_2.0.1_x86_64.AppImage");
         assert!(info.files["x64"].zip.is_none());
         assert!(parse_manifest(&linux, "v2.0.1", Platform::Windows).is_none(), "another platform");
         assert!(parse_manifest(&linux, "v2.0.1", Platform::MacOs).is_none(), "another platform");
@@ -1573,7 +1573,7 @@ mod tests {
         let info = parse_manifest(&manifest(""), "v1.5.13", Platform::Windows).expect("a valid manifest");
         assert_eq!(info.code, 10513);
         let setup = info.files["x64"].setup.as_ref().unwrap();
-        assert_eq!(setup.url, "https://github.com/xacnio/alptra-tv-desktop/releases/download/v1.5.13/AlptraTV_1.5.13_x64_setup.exe");
+        assert_eq!(setup.url, "https://github.com/xacnio/alptra-tv-rs/releases/download/v1.5.13/AlptraTV_1.5.13_x64_setup.exe");
         assert_eq!(setup.size, 100);
         assert!(parse_manifest(&manifest(""), "v1.5.12", Platform::Windows).is_none(), "another tag");
         assert!(parse_manifest(&manifest(r#","de":"x","de":"y""#), "v1.5.13", Platform::Windows).is_none(), "a key twice");

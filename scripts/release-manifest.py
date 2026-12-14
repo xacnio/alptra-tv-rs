@@ -113,9 +113,9 @@ def render_body(manifests, vt_ok, repo):
     first = next(iter(manifests.values()))
     name, notes = first["name"], first["notes"]
     body = ["## What's new", "", notes["en"], ""]
-    if repo.endswith("/alptra-tv-windows"):
-        body = ["> Alptra TV has moved to [alptra-tv-desktop](https://github.com/xacnio/alptra-tv-desktop), with Linux and",
-                "> macOS beside Windows. This release takes the 1.x versions there; later ones come from there.", ""] + body
+    if repo.endswith(("/alptra-tv-windows", "/alptra-tv-desktop")):
+        body = ["> Alptra TV has moved to [alptra-tv-rs](https://github.com/xacnio/alptra-tv-rs), its open source home.",
+                "> This release takes the app there; later versions come from there.", ""] + body
     for lang, label, title in OTHER_LANGS:
         if lang in notes:
             body += [f"<details><summary><b>{label}</b></summary>", "", f"### {title}", "", notes[lang], "", "</details>", ""]

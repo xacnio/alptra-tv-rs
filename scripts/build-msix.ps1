@@ -2,7 +2,7 @@
 # The Store signs the package; -Sign uses a local test certificate instead.
 param(
     [string]$Tag,
-    [string]$Repository = 'xacnio/alptra-tv-desktop',
+    [string]$Repository = 'xacnio/alptra-tv-rs',
     [string]$Zip,
     [string]$OutputDir,
     [switch]$Sign,

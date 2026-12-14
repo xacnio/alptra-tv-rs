@@ -7,7 +7,7 @@
 <p align="center">
   Satellite and IPTV player for Windows, Linux and macOS.<br>
   <a href="https://alptra.xacnio.dev">Website</a> ·
-  <a href="https://github.com/xacnio/alptra-tv-desktop/releases/latest">Download</a> ·
+  <a href="https://github.com/xacnio/alptra-tv-rs/releases/latest">Download</a> ·
   <a href="https://apps.microsoft.com/detail/9NX6G6PXDHKC">Microsoft Store</a> ·
   <a href="#building">Building</a>
 </p>
@@ -28,7 +28,7 @@
 </details>
 
 <p align="center">
-  <a href="https://github.com/xacnio/alptra-tv-desktop/releases/latest"><img src="docs/screenshots/badge-github.png" height="60" alt="Get it on GitHub"></a>
+  <a href="https://github.com/xacnio/alptra-tv-rs/releases/latest"><img src="docs/screenshots/badge-github.png" height="60" alt="Get it on GitHub"></a>
   <a href="https://apps.microsoft.com/detail/9NX6G6PXDHKC"><img src="docs/screenshots/badge-store-en-us.svg" height="60" alt="Get it from Microsoft"></a>
 </p>
 
@@ -65,18 +65,26 @@ The app is in English, Turkish and German.
 
 ## Download
 
-Get the files from the [latest release](https://github.com/xacnio/alptra-tv-desktop/releases/latest)
-(also attached to this repository's releases):
+Get the files from the [latest release](https://github.com/xacnio/alptra-tv-rs/releases/latest):
 
 | File | For |
 |---|---|
-| `AlptraTV_<version>_x64_setup.exe` | Windows 10 (2004) or later, most PCs (Intel, AMD) |
+| `AlptraTV_<version>_x64_setup.exe` | Windows 10 (2004) or later, most PCs (Intel, AMD). **Not sure? Take this one.** |
 | `AlptraTV_<version>_arm64_setup.exe` | Windows on ARM (Snapdragon) |
 | `AlptraTV_<version>_x86_64.AppImage` | 64-bit Linux |
 | `AlptraTV_<version>_universal.dmg` | macOS 13 or later, Apple silicon and Intel |
 
-The files aren't code-signed: on Windows click **More info → Run anyway**, on macOS right click → **Open**.
-Install notes for each system are in the [alptra-tv-desktop README](https://github.com/xacnio/alptra-tv-desktop#download).
+**Windows:** the installer doesn't need administrator rights. The files aren't code-signed, so SmartScreen
+may block the first start: click **More info**, then **Run anyway**.
+
+**Linux:** make the file executable (`chmod +x AlptraTV_*.AppImage`) and run it. The first time a USB
+receiver is plugged in, the app offers to install a device rule; this asks for your password once.
+
+**macOS:** open the DMG and drag Alptra TV into Applications. The first start needs right click → **Open**
+(on macOS 15: System Settings → Privacy & Security → **Open Anyway**).
+
+Every release lists SHA-256 checksums and VirusTotal scans. The app checks for updates by itself
+(Settings → Updates) and installs them in one click.
 
 ## Supported receivers
 

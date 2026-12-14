@@ -4,8 +4,9 @@ name: release
 # dmg (universal), plus driver source and SHA-256 sums. Without "public" they go to a prerelease
 # v<version>-<commit> here, unless it already exists.
 #
-# With "public", v<version> is released here and, by the "Alptra Release" GitHub App, to:
-#   xacnio/alptra-tv-desktop  all files plus release.json, release-linux.json, release-macos.json
+# With "public", v<version> is released here with all files plus release.json, release-linux.json and
+# release-macos.json (read by the app's updater), and by the "Alptra Release" GitHub App to:
+#   xacnio/alptra-tv-desktop  the same files, for 2.0.0-2.0.1 installs that still read it
 #   xacnio/alptra-tv-windows  Windows files and release.json (polled by the 1.x updater)
 # New versions are created as drafts. With "replace", an already published v<version> gets its files
 # replaced in place. Zips are kept in release.json for the 1.x updater but not listed in the body.
@@ -299,10 +300,11 @@ jobs:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
           VT_OK: ${{ runner.temp }}/vt-ok.txt
         run: |
-          mkdir -p public public-windows
+          mkdir -p public public-windows public-desktop
           cp artifacts/AlptraTV_*.zip artifacts/AlptraTV_*_setup.exe public-windows/
           cp public-windows/* artifacts/AlptraTV_*.AppImage artifacts/AlptraTV_*_universal.dmg public/
           (cd public && sha256sum AlptraTV_* > SHA256SUMS.txt)
+          cp public/* public-desktop/
           (cd public-windows && sha256sum AlptraTV_* > SHA256SUMS.txt)
           cat public/SHA256SUMS.txt
           bash scripts/virustotal.sh public/AlptraTV_*_setup.exe public/AlptraTV_*.AppImage public/AlptraTV_*.dmg
@@ -323,7 +325,9 @@ jobs:
             if ($text) { [IO.File]::WriteAllText("$notes/$l.txt", $text.Replace('\n', "`n").Trim()) }
           }
           $commit = (git rev-parse HEAD).Trim()
-          python scripts/release-manifest.py public $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-desktop
+          python scripts/release-manifest.py public $env:VERSION $commit $notes $env:VT_OK $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (source)' }
+          python scripts/release-manifest.py public-desktop $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-desktop
           if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (desktop)' }
           python scripts/release-manifest.py public-windows $env:VERSION $commit $notes $env:VT_OK xacnio/alptra-tv-windows
           if ($LASTEXITCODE -ne 0) { throw 'release-manifest.py failed (windows)' }
@@ -369,7 +373,7 @@ jobs:
         run: |
           $tag = "v$env:VERSION"
           $targets = @(
-            @{ Repo = 'xacnio/alptra-tv-desktop'; Folder = 'public'; Token = $env:DESKTOP_TOKEN },
+            @{ Repo = 'xacnio/alptra-tv-desktop'; Folder = 'public-desktop'; Token = $env:DESKTOP_TOKEN },
             @{ Repo = 'xacnio/alptra-tv-windows'; Folder = 'public-windows'; Token = $env:WINDOWS_TOKEN },
             @{ Repo = '${{ github.repository }}'; Folder = 'public'; Token = $env:SOURCE_TOKEN; Source = $true }
           )
@@ -377,8 +381,6 @@ jobs:
             $env:GH_TOKEN = $t.Token
             # Upload packages before manifests so release.json never references a missing file.
             $all = Get-ChildItem $t.Folder -File | Where-Object Name -ne body.md
-            # Update manifests belong to the download repositories only.
-            if ($t.Source) { $all = $all | Where-Object Extension -ne '.json' }
             $files = @(($all | Where-Object Extension -ne '.json').FullName) + @(($all | Where-Object Extension -eq '.json').FullName)
             $draft = gh release view $tag --repo $t.Repo --json isDraft --jq .isDraft 2>$null
             if ($LASTEXITCODE -eq 0 -and $draft -ne 'true') {
