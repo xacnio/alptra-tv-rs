@@ -45,6 +45,88 @@ impl ShareProgramme {
     }
 }
 
+/// A programme of the carrier's guide as the server's receiver read it: every service of the carrier, days
+/// ahead. Sent to the devices watching, which have no receiver reading it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ShareGuideEntry {
+    pub sid: u16,
+    /// UTC, Unix seconds.
+    pub start: i64,
+    pub duration: i64,
+    pub title: String,
+    pub text: String,
+}
+
+/// A guide message stays well under the control frame's 64 KB.
+const GUIDE_MESSAGE_BYTES: usize = 48 * 1024;
+/// At most this many programmes are read from one message.
+const GUIDE_MESSAGE_ENTRIES: usize = 2000;
+
+impl ShareGuideEntry {
+    pub fn to_json(&self) -> JsonObject {
+        json! {
+            "sid" => i64::from(self.sid),
+            "start" => self.start,
+            "dur" => self.duration,
+            "title" => self.title.as_str(),
+            "text" => self.text.as_str(),
+        }
+    }
+
+    /// A programme from a server, or None: no service, no title, a time outside 1970-9999 or longer than a week.
+    pub fn from_json(node: &Value) -> Option<Self> {
+        let Value::Object(o) = node else { return None };
+        let sid = share_frames::number(o, "sid", 0);
+        let start = share_frames::number(o, "start", -1);
+        let duration = share_frames::number(o, "dur", 0);
+        let title = share_frames::text(o, "title");
+        if !(1..=0xFFFF).contains(&sid)
+            || title.is_empty()
+            || !(0..=LAST_SECOND).contains(&start)
+            || !(1..=7 * 86400).contains(&duration)
+        {
+            return None;
+        }
+        Some(Self {
+            sid: sid as u16,
+            start,
+            duration,
+            title: cut_utf16(&title, 256),
+            text: cut_utf16(&share_frames::text(o, "text"), 2048),
+        })
+    }
+}
+
+/// `{"t":"guide","list":[...]}` messages for the entries, each under the control frame's size.
+pub fn guide_messages(entries: &[ShareGuideEntry]) -> Vec<JsonObject> {
+    let mut messages = Vec::new();
+    let mut list = Vec::new();
+    let mut bytes = 0;
+    for entry in entries {
+        let item = entry.to_json();
+        let size = serde_json::to_vec(&item).map_or(0, |v| v.len()) + 1;
+        if size > GUIDE_MESSAGE_BYTES {
+            continue;
+        }
+        if bytes + size > GUIDE_MESSAGE_BYTES {
+            messages.push(json! { "t" => "guide", "list" => Value::Array(std::mem::take(&mut list)) });
+            bytes = 0;
+        }
+        list.push(Value::Object(item));
+        bytes += size;
+    }
+    if !list.is_empty() {
+        messages.push(json! { "t" => "guide", "list" => Value::Array(list) });
+    }
+    messages
+}
+
+/// The programmes of a guide message; those that do not hold are left out.
+pub fn guide_from_message(message: &JsonObject) -> Vec<ShareGuideEntry> {
+    let Some(Value::Array(list)) = message.get("list") else { return Vec::new() };
+    list.iter().take(GUIDE_MESSAGE_ENTRIES).filter_map(ShareGuideEntry::from_json).collect()
+}
+
 /// At most `units` UTF-16 units, never half a character.
 pub(crate) fn cut_utf16(text: &str, units: usize) -> String {
     let mut out = String::new();
@@ -185,5 +267,32 @@ mod tests {
         assert_eq!(ShareStatus::from_json(&good.to_json()).now, good.now);
         let locked_at = ShareStatus { symbol_rate: 27_500_000, ..good };
         assert_eq!(ShareStatus::from_json(&locked_at.to_json()).symbol_rate, 27_500_000);
+    }
+
+    #[test]
+    fn guide_goes_in_frames_and_comes_back() {
+        let entries: Vec<ShareGuideEntry> = (0..3000)
+            .map(|i| ShareGuideEntry {
+                sid: 10601,
+                start: 1_800_000_000 + i * 1800,
+                duration: 1800,
+                title: format!("Programme {i}"),
+                text: "x".repeat(100),
+            })
+            .collect();
+        let messages = guide_messages(&entries);
+        assert!(messages.len() > 1);
+        let mut back = Vec::new();
+        for message in &messages {
+            assert!(serde_json::to_vec(message).unwrap().len() < super::super::share_protocol::MAX_CONTROL);
+            back.extend(guide_from_message(message));
+        }
+        assert_eq!(back, entries);
+        let bad = json! { "t" => "guide", "list" => Value::Array(vec![
+            Value::Object(json! { "sid" => 0, "start" => 1, "dur" => 60, "title" => "No service" }),
+            Value::Object(json! { "sid" => 5, "start" => 1, "dur" => 8 * 86400, "title" => "Too long" }),
+            Value::Object(json! { "sid" => 5, "start" => 1, "dur" => 60, "title" => "" }),
+        ]) };
+        assert!(guide_from_message(&bad).is_empty());
     }
 }

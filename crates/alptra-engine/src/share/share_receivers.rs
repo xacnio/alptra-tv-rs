@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::share_backend::ShareStatus;
+use super::share_backend::{ShareGuideEntry, ShareStatus};
 use super::share_client::{share_discovery, ShareFailure, ShareSession, ShareSink, WatchReply};
 use super::share_protocol::DISCOVERY_PORT;
 use super::share_stores::{ShareChannel, ShareClientStore};
@@ -135,6 +135,7 @@ pub struct ShareReceivers {
     disposed: AtomicBool,
     busy_hints: Mutex<HashMap<String, bool>>,
     status_received: Event<ShareStatus>,
+    guide_received: Event<Vec<ShareGuideEntry>>,
     ended: Event<str>,
     lost: Event<()>,
     list_arrived: Event<str>,
@@ -154,6 +155,7 @@ impl ShareReceivers {
             disposed: AtomicBool::new(false),
             busy_hints: Mutex::default(),
             status_received: Event::default(),
+            guide_received: Event::default(),
             ended: Event::default(),
             lost: Event::default(),
             list_arrived: Event::default(),
@@ -185,6 +187,11 @@ impl ShareReceivers {
     /// The server in use: its status (on any thread).
     pub fn on_status(&self, handler: impl Fn(&ShareStatus) + Send + Sync + 'static) {
         self.status_received.subscribe(handler);
+    }
+
+    /// The server in use: programmes of the carrier's guide (on any thread).
+    pub fn on_guide(&self, handler: impl Fn(&Vec<ShareGuideEntry>) + Send + Sync + 'static) {
+        self.guide_received.subscribe(handler);
     }
 
     /// The server in use ended the stream (lost, server_stopped, removed, taken).
@@ -367,6 +374,13 @@ impl ShareReceivers {
         session.on_status(move |status| {
             if let Some(r) = me.upgrade().filter(|r| r.is_active(&watched)) {
                 r.status_received.raise(status);
+            }
+        });
+        let me = self.me.clone();
+        let watched = id.clone();
+        session.on_guide(move |entries| {
+            if let Some(r) = me.upgrade().filter(|r| r.is_active(&watched)) {
+                r.guide_received.raise(entries);
             }
         });
         let me = self.me.clone();

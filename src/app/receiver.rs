@@ -281,23 +281,15 @@ impl AlptraApp {
             }
             DaemonEvent::EpgEntry { service_id, event_id, start_unix, duration_secs, title, description } => {
                 let start = chrono::DateTime::from_timestamp(start_unix, 0).unwrap_or_default();
-                self.tv.epg_pending.push(EpgRecord {
+                let record = EpgRecord {
                     service_id,
                     event_id,
                     start_utc: start,
                     duration: chrono::Duration::seconds(duration_secs),
                     title,
                     description,
-                });
-                // Written a second after the first of a run, not after a pause: the carrier repeats the guide
-                // endlessly, so waiting for a pause left the list without programmes.
-                if !self.tv.epg_flush_queued {
-                    self.tv.epg_flush_queued = true;
-                    tv::after(cx, Duration::from_secs(1), |app, cx| {
-                        app.tv.epg_flush_queued = false;
-                        app.flush_programmes(cx);
-                    });
-                }
+                };
+                self.offer_programme(record, cx);
             }
             DaemonEvent::Ca { service_id, scrambled: true, ca_system_id, ca_pid } => {
                 self.tv.status_text = match ca_system_name(ca_system_id) {
@@ -402,12 +394,26 @@ impl AlptraApp {
         );
     }
 
+    /// A programme for the guide. Written a second after the first of a run, not after a pause: the carrier
+    /// repeats the guide endlessly, so waiting for a pause left the list without programmes.
+    pub(super) fn offer_programme(&mut self, record: EpgRecord, cx: &mut Context<Self>) {
+        self.tv.epg_pending.push(record);
+        if !self.tv.epg_flush_queued {
+            self.tv.epg_flush_queued = true;
+            tv::after(cx, Duration::from_secs(1), |app, cx| {
+                app.tv.epg_flush_queued = false;
+                app.flush_programmes(cx);
+            });
+        }
+    }
+
     /// What the receiver read of the guide, written to the catalog a second after the first of it.
     fn flush_programmes(&mut self, cx: &mut Context<Self>) {
         if self.tv.epg_pending.is_empty() {
             return;
         }
         let batch = std::mem::take(&mut self.tv.epg_pending);
+        self.share_guide(&batch);
         tv::work(
             cx,
             move || {

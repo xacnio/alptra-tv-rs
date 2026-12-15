@@ -1,7 +1,8 @@
 //! One client of the server: its reader, its one writer, its idle watch, and the
 //! messages of sections 4 and 5 it may send.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 use super::prompt::{HelloDeadline, PairingPrompt};
 use super::{now, Admission, Server, Tally};
+use crate::share::share_backend::{guide_messages, ShareGuideEntry};
 use crate::share::share_frames::{self, json, protocol_error, FrameReader, JsonObject};
 use crate::share::share_networks::PeerNetwork;
 use crate::share::share_protocol::{self, CONTROL_FRAME, IDLE_TIMEOUT, MAX_FRAME, PAIRING_WINDOW, PING_INTERVAL};
@@ -75,6 +77,8 @@ pub(crate) struct Session {
     dropped: AtomicI64,
     last_received: Mutex<Instant>,
     pairing: Mutex<Option<PendingPair>>,
+    /// The guide's programmes sent since it began watching, by their hash: each goes once.
+    guide_sent: Mutex<HashSet<u64>>,
 }
 
 impl Session {
@@ -118,6 +122,7 @@ impl Session {
             dropped: AtomicI64::new(0),
             last_received: Mutex::new(Instant::now()),
             pairing: Mutex::new(None),
+            guide_sent: Mutex::default(),
         })
     }
 
@@ -144,8 +149,39 @@ impl Session {
 
     pub fn set_watching(&self, watching: Option<ShareChannel>, slot: i32) {
         let mut info = lock(&self.info);
+        if info.watching.as_ref().map(|c| &c.carrier) != watching.as_ref().map(|c| &c.carrier) {
+            lock(&self.guide_sent).clear();
+        }
         info.watching = watching;
         info.slot = slot;
+    }
+
+    /// The guide's programmes this client has not had yet, while it watches.
+    pub fn send_guide(&self, entries: &[ShareGuideEntry]) {
+        if lock(&self.info).watching.is_none() {
+            return;
+        }
+        let fresh: Vec<ShareGuideEntry> = {
+            let mut sent = lock(&self.guide_sent);
+            if sent.len() > 50_000 {
+                sent.clear();
+            }
+            entries
+                .iter()
+                .filter(|e| {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    e.hash(&mut hasher);
+                    sent.insert(hasher.finish())
+                })
+                .cloned()
+                .collect()
+        };
+        if fresh.is_empty() {
+            return;
+        }
+        for message in guide_messages(&fresh) {
+            self.send_control(&message);
+        }
     }
 
     pub fn set_slot(&self, slot: i32) {

@@ -13,7 +13,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, Connection};
 use serde_json::Value;
 
-use super::share_backend::ShareStatus;
+use super::share_backend::{guide_from_message, ShareGuideEntry, ShareStatus};
 use super::share_frames::{self, is_protocol_error, json, protocol_error, FrameReader, JsonObject};
 use super::share_networks::network_adapters;
 use super::share_protocol::{
@@ -495,6 +495,7 @@ struct SessionInner {
     slot: AtomicI32,
     stream_frames: AtomicU64,
     status_received: Event<ShareStatus>,
+    guide_received: Event<Vec<ShareGuideEntry>>,
     ended: Event<str>,
     closed_event: Event<()>,
     slot_moved: Event<i32>,
@@ -538,6 +539,7 @@ impl ShareSession {
             slot: AtomicI32::new(-1),
             stream_frames: AtomicU64::new(0),
             status_received: Event::default(),
+            guide_received: Event::default(),
             ended: Event::default(),
             closed_event: Event::default(),
             slot_moved: Event::default(),
@@ -626,6 +628,11 @@ impl ShareSession {
 
     pub fn on_status(&self, handler: impl Fn(&ShareStatus) + Send + Sync + 'static) {
         self.0.status_received.subscribe(handler);
+    }
+
+    /// Programmes of the carrier's guide, as the server's receiver reads them.
+    pub fn on_guide(&self, handler: impl Fn(&Vec<ShareGuideEntry>) + Send + Sync + 'static) {
+        self.0.guide_received.subscribe(handler);
     }
 
     /// The server ended the stream itself (lost, server_stopped, removed, taken).
@@ -850,6 +857,12 @@ fn read_loop(inner: &Arc<SessionInner>) {
                     }
                 }
                 "status" if watching.is_some() => inner.status_received.raise(&ShareStatus::from_json(&message)),
+                "guide" if watching.is_some() => {
+                    let entries = guide_from_message(&message);
+                    if !entries.is_empty() {
+                        inner.guide_received.raise(&entries);
+                    }
+                }
                 "ended" => {
                     lock(&inner.state).watching = None;
                     inner.slot.store(-1, Ordering::SeqCst);

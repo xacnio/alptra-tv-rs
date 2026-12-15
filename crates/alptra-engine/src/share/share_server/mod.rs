@@ -954,6 +954,14 @@ impl ShareServer {
         lock(&self.0.viewers).clone()
     }
 
+    /// The guide the receiver read, to the clients watching (each gets what it has not had).
+    pub fn send_guide(&self, entries: &[crate::share::share_backend::ShareGuideEntry]) {
+        let sessions: Vec<_> = lock(&self.0.state).sessions.iter().cloned().collect();
+        for session in sessions {
+            session.send_guide(entries);
+        }
+    }
+
     /// A paired client is connected, watching or not.
     pub fn has_clients(&self) -> bool {
         lock(&self.0.state).sessions.iter().any(|s| s.info().client_id.is_some())
