@@ -12,6 +12,14 @@ pub const GENERIC: &str = "Bug fixes and improvements.";
 
 pub const ALL: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "2.0.4",
+        changes: &[
+            "Network receivers: the guide of every channel on the carrier, days ahead, comes from the receiver sending the picture.",
+            "A channel from a network receiver shows the signal, quality, bitrates and picture size.",
+            "A channel on a paired device no longer fails while the receiver starts up.",
+        ],
+    },
+    ReleaseNote {
         version: "2.0.3",
         changes: &[
             "Network receivers: a PC with no receiver of its own searches for channels, sweeps blind and reads TKGS on a paired device's receiver or a SAT>IP server, and keeps its own channel list.",

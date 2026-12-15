@@ -85,7 +85,7 @@ resolver = "2"
 members = [".", "crates/alptra-engine", "crates/alptra-frames", "crates/alptra-player", "crates/alptra-web"]
 
 [workspace.package]
-version = "2.0.3"
+version = "2.0.4"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

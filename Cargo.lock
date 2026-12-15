@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "alptra-engine"
-version = "2.0.3"
+version = "2.0.4"
 dependencies = [
  "anyhow",
  "base64",
@@ -92,11 +92,11 @@ dependencies = [
 
 [[package]]
 name = "alptra-frames"
-version = "2.0.3"
+version = "2.0.4"
 
 [[package]]
 name = "alptra-player"
-version = "2.0.3"
+version = "2.0.4"
 dependencies = [
  "alptra-frames",
  "anyhow",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "alptra-tv"
-version = "2.0.3"
+version = "2.0.4"
 dependencies = [
  "alptra-engine",
  "alptra-player",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "alptra-web"
-version = "2.0.3"
+version = "2.0.4"
 dependencies = [
  "gtk",
  "serde_json",

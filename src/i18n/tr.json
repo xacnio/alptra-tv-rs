@@ -2263,5 +2263,8 @@
  "The networks this computer is on now. A device is accepted when it comes in on a network that is on and is part of it. A new virtual or VPN adapter is off until you turn it on.": "Bu bilgisayarın şu an bağlı olduğu ağlar. Bir cihaz, açık olan bir ağdan ve o ağın içinden geliyorsa kabul edilir. Yeni bir sanal ya da VPN bağdaştırıcısı sen açana kadar kapalıdır.",
  "Wi-Fi or Ethernet": "Wi-Fi ya da Ethernet",
  "The browser could not be opened. It needs WebKitGTK (libwebkit2gtk-4.1), which your system's package manager can install.": "Tarayıcı açılamadı. WebKitGTK (libwebkit2gtk-4.1) gerekiyor; sisteminin paket yöneticisiyle kurabilirsin.",
- "The browser could not be opened.": "Tarayıcı açılamadı."
+ "The browser could not be opened.": "Tarayıcı açılamadı.",
+ "Network receivers: the guide of every channel on the carrier, days ahead, comes from the receiver sending the picture.": "Ağ alıcıları: görüntüyü gönderen alıcıdan, taşıyıcıdaki bütün kanalların ileriki günler dahil rehberi gelir.",
+ "A channel from a network receiver shows the signal, quality, bitrates and picture size.": "Ağ alıcısından gelen kanalda sinyal, kalite, bit hızları ve görüntü boyutu görünür.",
+ "A channel on a paired device no longer fails while the receiver starts up.": "Eşleşen cihazda açılan kanal, alıcı açılırken artık başarısız olmaz."
 }

@@ -2263,5 +2263,8 @@
  "The networks this computer is on now. A device is accepted when it comes in on a network that is on and is part of it. A new virtual or VPN adapter is off until you turn it on.": "Die Netzwerke, mit denen dieser Computer gerade verbunden ist. Ein Gerät wird angenommen, wenn es über ein eingeschaltetes Netzwerk kommt und zu ihm gehört. Ein neuer virtueller oder VPN-Adapter bleibt aus, bis Sie ihn einschalten.",
  "Wi-Fi or Ethernet": "WLAN oder Ethernet",
  "The browser could not be opened. It needs WebKitGTK (libwebkit2gtk-4.1), which your system's package manager can install.": "Der Browser konnte nicht geöffnet werden. Er braucht WebKitGTK (libwebkit2gtk-4.1), das Sie mit der Paketverwaltung Ihres Systems installieren können.",
- "The browser could not be opened.": "Der Browser konnte nicht geöffnet werden."
+ "The browser could not be opened.": "Der Browser konnte nicht geöffnet werden.",
+ "Network receivers: the guide of every channel on the carrier, days ahead, comes from the receiver sending the picture.": "Netzwerkempfänger: Die Programmübersicht aller Sender des Transponders, auch für die kommenden Tage, kommt vom Empfänger, der das Bild sendet.",
+ "A channel from a network receiver shows the signal, quality, bitrates and picture size.": "Ein Sender von einem Netzwerkempfänger zeigt Signal, Qualität, Bitraten und Bildgröße.",
+ "A channel on a paired device no longer fails while the receiver starts up.": "Ein Sender auf einem gekoppelten Gerät schlägt nicht mehr fehl, während der Empfänger startet."
 }
