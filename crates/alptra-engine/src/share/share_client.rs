@@ -21,6 +21,7 @@ use super::share_protocol::{
     PACKETS_PER_DATAGRAM, PAIRING_WINDOW, PING_INTERVAL, SOCKET_BUFFER, STREAM_FRAME, TS_PACKET, VERSION,
 };
 use super::share_stores::{channels_from_json, PairedServer, ShareChannel};
+use super::share_tune::TuneTarget;
 use super::tls::{self, Seen, TlsChannel, TlsReader};
 use super::{lock, Cancel, Event, Log, Slot};
 
@@ -654,8 +655,35 @@ impl ShareSession {
     }
 
     pub fn watch(&self, key: &str, within: Duration, cancel: Option<&Cancel>) -> WatchReply {
+        self.watch_with(json! { "t" => "watch", "key" => key }, key, within, cancel)
+    }
+
+    /// A service of this device's own list, or a whole carrier (service 0), tuned by the server's dish.
+    pub fn watch_tune(&self, target: &TuneTarget, within: Duration, cancel: Option<&Cancel>) -> WatchReply {
+        let mut message = target.to_json();
+        message.insert("t".into(), "watch_tune".into());
+        self.watch_with(message, &target.key(), within, cancel)
+    }
+
+    /// The orbital positions and names of the satellites the server's dish reaches.
+    pub fn satellites(&self, within: Duration, cancel: Option<&Cancel>) -> Option<Vec<(i32, String)>> {
+        let reply = self.request(json! { "t" => "satellites" }, |k| k == "satellites", within, cancel)?;
+        let Some(Value::Array(list)) = reply.get("list") else { return None };
+        let satellites = list
+            .iter()
+            .filter_map(Value::as_object)
+            .filter_map(|o| {
+                let orbital = o.get("orbital").and_then(Value::as_i64).filter(|v| (-1800..=1800).contains(v))?;
+                Some((orbital as i32, share_protocol::clean_name(&share_frames::text(o, "name"))))
+            })
+            .take(64)
+            .collect();
+        Some(satellites)
+    }
+
+    fn watch_with(&self, message: JsonObject, key: &str, within: Duration, cancel: Option<&Cancel>) -> WatchReply {
         let wants = |k: &str| k == "watching" || k == "error";
-        let Some(reply) = self.request(json! { "t" => "watch", "key" => key }, wants, within, cancel) else {
+        let Some(reply) = self.request(message, wants, within, cancel) else {
             return WatchReply::failed(ShareFailure::Unreachable);
         };
         if share_frames::kind(&reply) == "watching" {

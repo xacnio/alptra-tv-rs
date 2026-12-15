@@ -12,6 +12,7 @@ use super::share_backend::ShareStatus;
 use super::share_client::{share_discovery, ShareFailure, ShareSession, ShareSink, WatchReply};
 use super::share_protocol::DISCOVERY_PORT;
 use super::share_stores::{ShareChannel, ShareClientStore};
+use super::share_tune::TuneTarget;
 use super::{lock, Cancel, Event, Log, Slot};
 
 /// A channel as the client wants it: by `key` on the server its list
@@ -22,6 +23,8 @@ pub struct WantedChannel {
     pub key: Option<String>,
     pub orbital: Option<i32>,
     pub sid: Option<i32>,
+    /// Where it is, for a server whose list does not have it.
+    pub tune: Option<TuneTarget>,
 }
 
 /// Where to try a channel: this device's own receiver, or a paired server.
@@ -455,23 +458,30 @@ impl ShareReceivers {
             if list.is_empty() {
                 list = self.refresh_list(&session, &id, left(), cancel);
             }
-            let Some(channel) = receiver_choice::find(&list, wanted, &id).cloned() else {
-                last = ShareFailure::UnknownChannel;
-                continue;
+            let found = receiver_choice::find(&list, wanted, &id).cloned();
+            let name = match (&found, &wanted.tune) {
+                (Some(channel), _) => channel.name.clone(),
+                (None, Some(target)) => format!("{} MHz {} {}", target.frequency_mhz, target.polarisation, target.sid),
+                (None, None) => {
+                    last = ShareFailure::UnknownChannel;
+                    continue;
+                }
             };
 
             // This server's frames reach the sink from its answer on; any other's stop here.
             *lock(&self.active) = Some(id.clone());
             let reply = if left().is_zero() {
                 WatchReply::failed(ShareFailure::Unreachable)
-            } else {
+            } else if let Some(channel) = &found {
                 session.watch(&channel.key, left(), cancel)
+            } else {
+                session.watch_tune(wanted.tune.as_ref().expect("checked above"), left(), cancel)
             };
             if reply.failure == ShareFailure::None {
                 if let Some(old) = previous.as_deref().filter(|p| *p != id).and_then(|p| self.session(p)) {
                     thread::spawn(move || old.stop());
                 }
-                (self.log)(&format!("share: {} sends {} (slot {})", session.server_name(), channel.name, reply.slot));
+                (self.log)(&format!("share: {} sends {name} (slot {})", session.server_name(), reply.slot));
                 return ReceiversReply {
                     watching: true,
                     server_id: Some(id),
@@ -490,12 +500,7 @@ impl ShareReceivers {
                 busy_by.push(reply.by.clone());
             }
             last = reply.failure;
-            (self.log)(&format!(
-                "share: {} cannot send {} ({}); trying the next",
-                session.server_name(),
-                channel.name,
-                reply.failure
-            ));
+            (self.log)(&format!("share: {} cannot send {name} ({}); trying the next", session.server_name(), reply.failure));
             *lock(&self.active) = None;
         }
 

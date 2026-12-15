@@ -52,7 +52,7 @@ impl ShareBackend for FakeBackend {
     }
 
     fn status(&self, _: &str) -> Option<ShareStatus> {
-        Some(ShareStatus { locked: true, snr: 12.5, quality: 80, now: None, next: None, cam: String::new() })
+        Some(ShareStatus { locked: true, snr: 12.5, quality: 80, now: None, next: None, cam: String::new(), symbol_rate: 0 })
     }
 
     fn local_slot_moved(&self, _: i32) {}

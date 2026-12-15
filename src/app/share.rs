@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use alptra_engine::catalog::{Channel, NowNext, Satellite};
+use alptra_engine::catalog::{Channel, NowNext, Satellite, Transponder};
 use alptra_engine::daemon::{loopback, CamState, ChannelPids, TunerDaemonClient};
 use alptra_engine::share::share_backend::{
     ShareBackend, ShareDatagramHandler, ShareProgramme, ShareStatus, ShareStreamSource,
@@ -22,6 +22,7 @@ use alptra_engine::share::share_identity::{ShareIdentity, DEFAULT_KEY_NAME};
 use alptra_engine::share::share_receivers::{ShareReceivers, WantedChannel};
 use alptra_engine::share::share_server::{ShareServer, ShareServerOptions};
 use alptra_engine::share::share_stores::{ShareChannel, ShareCloseAction};
+use alptra_engine::share::share_tune::{ShareSatellite, TuneTarget};
 use alptra_engine::share::tuner_arbiter::{ArbiterService, TunerAction, TunerActionKind};
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::StreamExt;
@@ -173,6 +174,7 @@ struct Shared {
     list: Mutex<Arc<ShareList>>,
     daemon: Mutex<Option<Arc<TunerDaemonClient>>>,
     guide: Mutex<Arc<HashMap<u16, NowNext>>>,
+    satellites: Mutex<Arc<Vec<ShareSatellite>>>,
     /// A search holds the receiver: nothing is lent meanwhile.
     exclusive: AtomicBool,
     closing: AtomicBool,
@@ -241,11 +243,16 @@ impl ShareBackend for Backend {
             now,
             next,
             cam: cam_word(status.cam_state).to_owned(),
+            symbol_rate: status.symbol_rate_hz,
         })
     }
 
     fn local_slot_moved(&self, slot: i32) {
         let _ = self.0.requests.unbounded_send(Request::SlotMoved(slot));
+    }
+
+    fn satellites(&self) -> Vec<ShareSatellite> {
+        lock(&self.0.satellites).as_ref().clone()
     }
 }
 
@@ -287,6 +294,7 @@ impl AlptraApp {
             list: Mutex::new(Arc::new(empty)),
             daemon: Mutex::new(self.tv.daemon.clone()),
             guide: Mutex::new(Arc::new(HashMap::new())),
+            satellites: Mutex::new(Arc::new(Vec::new())),
             exclusive: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             server: Mutex::new(Weak::new()),
@@ -580,6 +588,14 @@ impl AlptraApp {
         *lock(&shared.list) = Arc::new(ShareList { version, list: Arc::new(list), channels });
         *lock(&shared.guide) = Arc::new(self.tv.lists.satellite_guide.clone());
         *lock(&shared.daemon) = self.tv.daemon.clone();
+        let satellites = self
+            .tv
+            .lists
+            .satellites
+            .values()
+            .map(|s| ShareSatellite { id: s.id, orbital: s.orbital_tenths, name: s.name.clone() })
+            .collect();
+        *lock(&shared.satellites) = Arc::new(satellites);
     }
 
     /// The receiver started or went: the server's status reads the new one.
@@ -719,12 +735,18 @@ impl AlptraApp {
             return Some(wanted.clone());
         }
         let channel = row.satellite.as_ref()?;
-        Some(WantedChannel {
-            list_server_id: None,
-            key: None,
-            orbital: self.tv.lists.satellites.get(&channel.satellite_id).map(|s| s.orbital_tenths),
-            sid: Some(i32::from(channel.service_id)),
-        })
+        let orbital = self.tv.lists.satellites.get(&channel.satellite_id).map(|s| s.orbital_tenths);
+        let carrier = &channel.transponder;
+        let tune = orbital.map(|orbital| TuneTarget {
+            orbital,
+            frequency_mhz: carrier.frequency_mhz,
+            symbol_rate_ksps: carrier.symbol_rate_ksps,
+            polarisation: carrier.polarisation.to_ascii_uppercase(),
+            sid: channel.service_id,
+            pmt: if channel.pmt_pid < 0x1FFF { channel.pmt_pid } else { 0 },
+            scrambled: channel.scrambled,
+        });
+        Some(WantedChannel { list_server_id: None, key: None, orbital, sid: Some(i32::from(channel.service_id)), tune })
     }
 
     /// Whether a network receiver is there to try when this PC's own cannot open a channel.
@@ -862,6 +884,38 @@ pub(super) async fn watch_network_channel(this: &WeakEntity<AlptraApp>, cx: &mut
 }
 
 /// Carries the server's commands out with the window's receiver.
+/// A service a device with its own list asked for by position, on the satellite at that position here.
+fn tuned_channel(key: &str, satellites: &HashMap<i32, Satellite>) -> Option<Channel> {
+    let target = TuneTarget::from_key(key)?;
+    let satellite = satellites.values().find(|s| s.orbital_tenths == target.orbital)?;
+    let unknown = ChannelPids::service(target.sid);
+    Some(Channel {
+        number: 0,
+        position: -1,
+        satellite_id: satellite.id,
+        service_id: target.sid,
+        pmt_pid: if target.pmt > 0 { target.pmt } else { unknown.pmt_pid },
+        video_pid: unknown.video_pid,
+        audio_pid: unknown.audio_pid,
+        teletext_pid: unknown.teletext_pid,
+        ca_system_id: unknown.ca_system_id,
+        ca_pid: unknown.ca_pid,
+        has_video: true,
+        has_audio: true,
+        scrambled: target.scrambled,
+        favourite: false,
+        categories: String::new(),
+        name: String::new(),
+        transponder: Transponder {
+            satellite_id: satellite.id,
+            position: -1,
+            frequency_mhz: target.frequency_mhz,
+            symbol_rate_ksps: target.symbol_rate_ksps,
+            polarisation: target.polarisation,
+        },
+    })
+}
+
 async fn apply_share_actions(this: &WeakEntity<AlptraApp>, cx: &mut AsyncApp, actions: Vec<TunerAction>) -> bool {
     let Ok(Some((shared, local_viewer, busy))) = this.update(cx, |app, _| {
         let shared = app.share.shared.clone()?;
@@ -896,7 +950,12 @@ async fn apply_share_actions(this: &WeakEntity<AlptraApp>, cx: &mut AsyncApp, ac
             }
             _ => {}
         }
-        let Some(channel) = action.service.as_ref().and_then(|s| list.channels.get(&s.key)).cloned() else { return false };
+        let Some(key) = action.service.as_ref().map(|s| s.key.clone()) else { return false };
+        let channel = match list.channels.get(&key) {
+            Some(channel) => Some(channel.clone()),
+            None => this.update(cx, |app, _| tuned_channel(&key, &app.tv.lists.satellites)).ok().flatten(),
+        };
+        let Some(channel) = channel else { return false };
         if action.kind == TunerActionKind::TuneMain {
             if !ensure_receiver(this, cx).await {
                 return false;

@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::share_frames::{self, json, JsonObject};
 use super::share_stores::ShareChannel;
+use super::share_tune::ShareSatellite;
 use super::tuner_arbiter::TunerAction;
 
 /// A programme as a status message carries it: title and UTC start and end, in Unix seconds.
@@ -67,6 +68,8 @@ pub struct ShareStatus {
     pub now: Option<ShareProgramme>,
     pub next: Option<ShareProgramme>,
     pub cam: String,
+    /// The rate the receiver locked at, in symbols a second; 0 when not known.
+    pub symbol_rate: u32,
 }
 
 impl ShareStatus {
@@ -84,6 +87,9 @@ impl ShareStatus {
             message.insert("next".into(), Value::Object(next.to_json()));
         }
         message.insert("cam".into(), Value::from(self.cam.as_str()));
+        if self.symbol_rate > 0 {
+            message.insert("sr".into(), Value::from(self.symbol_rate));
+        }
         message
     }
 
@@ -95,6 +101,7 @@ impl ShareStatus {
             now: ShareProgramme::from_json(message.get("now")),
             next: ShareProgramme::from_json(message.get("next")),
             cam: share_frames::text(message, "cam"),
+            symbol_rate: share_frames::number(message, "sr", 0).clamp(0, 200_000_000) as u32,
         }
     }
 }
@@ -131,6 +138,11 @@ pub trait ShareBackend: Send + Sync {
 
     /// The server's own player was moved to another slot (it took the main one over).
     fn local_slot_moved(&self, slot: i32);
+
+    /// The satellites its dish reaches, for devices that tune by position (`watch_tune`).
+    fn satellites(&self) -> Vec<ShareSatellite> {
+        Vec::new()
+    }
 }
 
 /// Called for every datagram on the receiving thread; must be quick.
@@ -163,6 +175,7 @@ mod tests {
             now: Some(ShareProgramme { title: "News".into(), start: 1000, end: 2000 }),
             next: None,
             cam: String::new(),
+            symbol_rate: 0,
         };
         let text = serde_json::to_string(&good.to_json()).unwrap();
         assert_eq!(
@@ -170,5 +183,7 @@ mod tests {
             r#"{"t":"status","locked":false,"snr":12.2,"quality":70,"now":{"title":"News","start":1000,"end":2000},"cam":""}"#
         );
         assert_eq!(ShareStatus::from_json(&good.to_json()).now, good.now);
+        let locked_at = ShareStatus { symbol_rate: 27_500_000, ..good };
+        assert_eq!(ShareStatus::from_json(&locked_at.to_json()).symbol_rate, 27_500_000);
     }
 }

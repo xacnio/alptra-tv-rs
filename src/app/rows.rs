@@ -620,6 +620,7 @@ pub fn network_rows(store: &ShareClientStore, server_id: &str) -> Vec<Row> {
             key: Some(shared.key.clone()),
             orbital: shared.orbital,
             sid: shared.sid,
+            tune: None,
         });
         rows.push(row);
     }

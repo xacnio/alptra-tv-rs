@@ -13,6 +13,8 @@ pub mod share_protocol;
 pub mod share_receivers;
 pub mod share_server;
 pub mod share_stores;
+pub mod share_tune;
+pub mod share_tuner;
 pub(crate) mod tls;
 pub mod tuner_arbiter;
 

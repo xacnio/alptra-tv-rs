@@ -17,6 +17,7 @@ use crate::share::share_frames::{self, json, protocol_error, FrameReader, JsonOb
 use crate::share::share_networks::PeerNetwork;
 use crate::share::share_protocol::{self, CONTROL_FRAME, IDLE_TIMEOUT, MAX_FRAME, PAIRING_WINDOW, PING_INTERVAL};
 use crate::share::share_stores::ShareChannel;
+use crate::share::share_tune::TuneTarget;
 use crate::share::tls::TlsChannel;
 use crate::share::tuner_arbiter::{ArbiterService, WatchOutcome, LOCAL_VIEWER};
 use crate::share::{lock, Cancel, Slot};
@@ -296,6 +297,21 @@ impl Session {
                 self.watch(&share_frames::text(message, "key"));
                 Ok(true)
             }
+            "watch_tune" => {
+                self.watch_tune(message);
+                Ok(true)
+            }
+            "satellites" => {
+                let list: Vec<Value> = self
+                    .server
+                    .backend
+                    .satellites()
+                    .iter()
+                    .map(|s| Value::Object(json! { "orbital" => s.orbital, "name" => s.name.as_str() }))
+                    .collect();
+                self.send_control(&json! { "t" => "satellites", "list" => list });
+                Ok(true)
+            }
             "stop" => {
                 self.server.release_session(self);
                 self.log(&format!("share: {} stopped watching", self.name()));
@@ -501,13 +517,36 @@ impl Session {
     }
 
     fn watch(self: &Arc<Self>, key: &str) {
-        let server = &self.server;
-        let (_, list) = server.backend.channels();
+        let (_, list) = self.server.backend.channels();
         let Some(channel) = list.iter().find(|c| c.key == key).cloned() else {
             self.error("unknown_channel");
             return;
         };
+        self.watch_channel(channel, false);
+    }
 
+    /// A service of the client's own list, or a whole carrier for its search, on one of this dish's satellites.
+    fn watch_tune(self: &Arc<Self>, message: &JsonObject) {
+        let target = TuneTarget::from_json(message);
+        let satellite = target
+            .as_ref()
+            .and_then(|t| self.server.backend.satellites().into_iter().find(|s| s.orbital == t.orbital));
+        let (Some(target), Some(satellite)) = (target, satellite) else {
+            self.error("unknown_channel");
+            return;
+        };
+        let carrier =
+            format!("{}:{}:{}:{}", satellite.id, target.frequency_mhz, target.polarisation, target.symbol_rate_ksps);
+        let name = format!("{} MHz {} {}", target.frequency_mhz, target.polarisation, target.sid);
+        let mut channel = ShareChannel::new(&target.key(), 0, &name, false, target.scrambled, &carrier, "");
+        channel.orbital = Some(target.orbital);
+        channel.sid = Some(i32::from(target.sid));
+        self.watch_channel(channel, target.whole());
+    }
+
+    /// `whole`: the carrier unfiltered, which nobody else may be using.
+    fn watch_channel(self: &Arc<Self>, channel: ShareChannel, whole: bool) {
+        let server = &self.server;
         let mut arbiter = server.arbiter();
         let name = self.name();
         let client_id = self.client_id().unwrap_or_default();
@@ -539,6 +578,17 @@ impl Session {
             self.log(&format!("share: {name} refused {}: {watching} devices watch already", channel.name));
             self.send_control(&json! { "t" => "error", "code" => "busy", "by" => owner });
             return;
+        }
+
+        if whole {
+            if let Some(other) = arbiter.viewers().into_iter().find(|v| v.id != client_id) {
+                if watching_now {
+                    release(&mut arbiter);
+                }
+                self.log(&format!("share: {name} refused a whole carrier: {} watches", other.name));
+                self.send_control(&json! { "t" => "error", "code" => "busy", "by" => other.name.as_str() });
+                return;
+            }
         }
 
         let service = ArbiterService::new(&channel.key, &channel.carrier, channel.scrambled);
