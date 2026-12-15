@@ -8,7 +8,6 @@ use alptra_engine::iptv::{CustomList, IptvChannel, IptvNowNext, IptvSource};
 use alptra_engine::lists::channel_inventory;
 use alptra_engine::lists::{channel_keys, mixed_order, MixedSources};
 use alptra_engine::share::share_receivers::WantedChannel;
-use alptra_engine::share::share_stores::ShareClientStore;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::{json, Value};
 
@@ -419,8 +418,6 @@ pub struct Lists {
     pub iptv_guide: HashMap<(i64, String), IptvNowNext>,
     pub has_catalog: bool,
     pub has_store: bool,
-    /// The paired server whose list stands in for this PC's own, with its name.
-    pub network_server: Option<(String, String)>,
     /// The country whose internet channels come first: the one chosen, else the one the list looks like.
     pub preferred_country: String,
 }
@@ -557,76 +554,6 @@ pub fn mixed_rows(
     rows
 }
 
-/// Stands for the satellite of a paired server's channels.
-pub const NETWORK_SATELLITE_ID: i32 = -2;
-
-/// A paired server's list as rows: each channel given a service id of its own, odd and the same each time.
-pub fn network_rows(store: &ShareClientStore, server_id: &str) -> Vec<Row> {
-    use sha2::{Digest, Sha256};
-    let (_, list) = store.channels(server_id);
-    let favourites = store.favourites(server_id);
-    let mut used = std::collections::HashSet::new();
-    let mut rows = Vec::with_capacity(list.len());
-    for shared in list.iter() {
-        // 32768 odd ids in all: past them the search below would never end.
-        if used.len() >= 16_000 {
-            break;
-        }
-        let hash = Sha256::digest(shared.key.as_bytes());
-        let mut id = u16::from_le_bytes([hash[0], hash[1]]) | 1;
-        while !used.insert(id) {
-            id = id.wrapping_add(2);
-        }
-        // "<satellite>:<frequency>:<polarisation>:<symbol rate>", read from the end.
-        let parts: Vec<&str> = shared.carrier.split(':').collect();
-        let (frequency, polarisation, symbol_rate) = if parts.len() >= 3 {
-            let n = parts.len();
-            (
-                parts[n - 3].parse().unwrap_or(0),
-                parts[n - 2].chars().next().map_or(' ', |c| c.to_ascii_uppercase()),
-                parts[n - 1].parse().unwrap_or(0),
-            )
-        } else {
-            (0, ' ', 0)
-        };
-        let channel = Channel {
-            number: shared.number,
-            position: -1,
-            satellite_id: NETWORK_SATELLITE_ID,
-            service_id: id,
-            pmt_pid: 0x1fff,
-            video_pid: 0x1fff,
-            audio_pid: 0x1fff,
-            teletext_pid: 0x1fff,
-            ca_system_id: 0,
-            ca_pid: 0x1fff,
-            has_video: !shared.radio,
-            has_audio: true,
-            scrambled: shared.scrambled,
-            favourite: favourites.contains(&shared.key),
-            categories: String::new(),
-            name: shared.name.clone(),
-            transponder: alptra_engine::catalog::Transponder {
-                satellite_id: NETWORK_SATELLITE_ID,
-                position: -1,
-                frequency_mhz: frequency,
-                symbol_rate_ksps: symbol_rate,
-                polarisation,
-            },
-        };
-        let mut row = Row::from_satellite(channel);
-        row.network = Some(WantedChannel {
-            list_server_id: Some(server_id.to_owned()),
-            key: Some(shared.key.clone()),
-            orbital: shared.orbital,
-            sid: shared.sid,
-            tune: None,
-        });
-        rows.push(row);
-    }
-    rows
-}
-
 /// A list of one's own: its keys in order, numbered from one; a channel gone from its own list is left out.
 pub fn custom_rows(
     keys: &[String],
@@ -650,8 +577,8 @@ pub fn custom_rows(
 }
 
 /// Reads both stores and builds the list, writing only what the C# window writes: the guessed home country
-/// and the mixed list's new numbers. `list_server`: the connected paired server whose list stands in.
-pub fn load(source: ListSource, custom_list: i64, list_server: Option<String>, now: DateTime<Utc>) -> Lists {
+/// and the mixed list's new numbers.
+pub fn load(source: ListSource, custom_list: i64, now: DateTime<Utc>) -> Lists {
     use alptra_engine::catalog::categories::CategoryEditor;
     use alptra_engine::catalog::ChannelCatalog;
     use alptra_engine::iptv::store::IptvKeys;
@@ -695,18 +622,6 @@ pub fn load(source: ListSource, custom_list: i64, list_server: Option<String>, n
         lists.satellite_guide = catalog.now_next(now).unwrap_or_default();
     }
     lists.satellite = satellite_channels.iter().cloned().map(Row::from_satellite).collect();
-    // No channels of its own: the list of a paired server that is on and has one, a connected one first.
-    if lists.satellite.is_empty() {
-        let store = super::settings::sharing::share_client_store();
-        let has_list = |id: &str| !store.channels(id).1.is_empty();
-        let enabled = store.enabled();
-        let wanted = list_server.and_then(|id| enabled.iter().find(|s| s.id == id && has_list(&s.id)).cloned());
-        if let Some(server) = wanted.or_else(|| enabled.into_iter().find(|s| has_list(&s.id))) {
-            lists.satellite = network_rows(&store, &server.id);
-            log::info!("channel list: {} channels of {}", lists.satellite.len(), server.name);
-            lists.network_server = Some((server.id, server.name));
-        }
-    }
 
     if let Some(store) = &store {
         lists.has_store = true;

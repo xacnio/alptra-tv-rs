@@ -2113,7 +2113,7 @@
  "The network receivers are in use": "Ağ alıcıları kullanımda",
  "The network receivers are in use by {0}": "Ağ alıcılarını {0} kullanıyor",
  "The network receivers cannot be reached.": "Ağ alıcılarına ulaşılamıyor.",
- "Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order. Without a satellite list of its own, this PC shows the first reachable receiver's list.": "Evde alıcısını paylaşan diğer cihazların (Alptra TV yüklü bir bilgisayar ya da Android cihaz) uydu alıcılarını kullanın. Takılıysa önce her zaman bu bilgisayarın kendi alıcısı kullanılır; ardından kullanımdaki alıcı, sonra açık olan diğerleri bu sırayla. Kendi uydu listesi olmayan bu bilgisayar, ulaşılabilen ilk alıcının listesini gösterir.",
+ "Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order.": "Evde alıcısını paylaşan diğer cihazların (Alptra TV yüklü bir bilgisayar ya da Android cihaz) uydu alıcılarını kullanın. Takılıysa önce her zaman bu bilgisayarın kendi alıcısı kullanılır; ardından kullanımdaki alıcı, sonra açık olan diğerleri bu sırayla.",
  "Use this receiver": "Bu alıcıyı kullan",
  "off": "kapalı",
  "connected": "bağlı",

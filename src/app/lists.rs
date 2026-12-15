@@ -89,10 +89,9 @@ impl AlptraApp {
     pub(super) fn reload_lists(&mut self, keep: Option<String>, cx: &mut Context<Self>) {
         let source = self.tv.source;
         let custom = self.tv.custom_list;
-        let list_server = self.network_list_server();
         tv::work(
             cx,
-            move || rows::load(source, custom, list_server, chrono::Utc::now()),
+            move || rows::load(source, custom, chrono::Utc::now()),
             move |app, lists, cx| {
                 // The source changed while this was being read: read it again for the new one.
                 if app.tv.source != source || app.tv.custom_list != custom {

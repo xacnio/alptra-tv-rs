@@ -159,8 +159,6 @@ enum Request {
     NetworkEnded(String),
     NetworkLost,
     NetworkStatus(ShareStatus),
-    /// A server's list came in, new or changed.
-    ListArrived(String),
 }
 
 struct ShareList {
@@ -329,14 +327,6 @@ impl AlptraApp {
             Request::NetworkEnded(code) => self.network_ended(&code, cx),
             Request::NetworkLost => self.network_lost(cx),
             Request::NetworkStatus(status) => self.share.net_status = Some(status),
-            Request::ListArrived(server) => {
-                // The list shown is a server's: the first one's, which may be this one now.
-                let lists = &self.tv.lists;
-                let shown = lists.network_server.as_ref().is_some_and(|(id, _)| *id == server);
-                if shown || (lists.network_server.is_none() && lists.satellite.is_empty()) {
-                    self.reload_lists(None, cx);
-                }
-            }
         }
     }
 
@@ -631,20 +621,6 @@ impl AlptraApp {
         !share_client_store().enabled().is_empty()
     }
 
-    /// The paired server whose list to show when there is none of its own: a connected one first.
-    pub(in crate::app) fn network_list_server(&self) -> Option<String> {
-        self.share.receivers.as_ref().and_then(|r| r.first_list_server())
-    }
-
-    /// A server came or went: the list shown follows a connected one, as the C# window's does.
-    fn follow_list_server(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = self.tv.lists.network_server.as_ref().map(|(id, _)| id.clone()) else { return };
-        if self.network_list_server().is_some_and(|wanted| wanted != shown) {
-            log::info!("channel list: a connected server's list is shown instead");
-            self.reload_lists(None, cx);
-        }
-    }
-
     fn start_network_receivers(&mut self, cx: &mut Context<Self>) {
         if self.share.warming {
             return;
@@ -654,9 +630,6 @@ impl AlptraApp {
             let Ok(receivers) = this.update(cx, |app, cx| app.network_receivers_now(cx)) else { return };
             if let Some(receivers) = receivers {
                 blocking(move || receivers.warm()).await;
-                if this.update(cx, |app, cx| app.follow_list_server(cx)).is_err() {
-                    return;
-                }
             }
             cx.background_executor().timer(WARM_EVERY).await;
         })
@@ -696,10 +669,6 @@ impl AlptraApp {
         let requests = shared.requests.clone();
         receivers.on_lost(move |_| {
             let _ = requests.unbounded_send(Request::NetworkLost);
-        });
-        let requests = shared.requests.clone();
-        receivers.on_list_arrived(move |server| {
-            let _ = requests.unbounded_send(Request::ListArrived(server.to_owned()));
         });
         self.share.receivers = Some(receivers.clone());
         Some(receivers)

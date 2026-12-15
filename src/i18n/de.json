@@ -2113,7 +2113,7 @@
  "The network receivers are in use": "Die Netzwerkempfänger sind belegt",
  "The network receivers are in use by {0}": "Die Netzwerkempfänger werden von {0} verwendet",
  "The network receivers cannot be reached.": "Die Netzwerkempfänger sind nicht erreichbar.",
- "Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order. Without a satellite list of its own, this PC shows the first reachable receiver's list.": "Nutzen Sie die Satellitenempfänger anderer Geräte zu Hause, die sie teilen (ein PC oder ein Android-Gerät mit Alptra TV). Der eigene Empfänger dieses PCs wird, wenn angeschlossen, immer zuerst verwendet; dann der bereits verwendete Empfänger, dann die übrigen eingeschalteten in dieser Reihenfolge. Ohne eigene Satellitenliste zeigt dieser PC die Liste des ersten erreichbaren Empfängers.",
+ "Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order.": "Nutzen Sie die Satellitenempfänger anderer Geräte zu Hause, die sie teilen (ein PC oder ein Android-Gerät mit Alptra TV). Der eigene Empfänger dieses PCs wird, wenn angeschlossen, immer zuerst verwendet; dann der bereits verwendete Empfänger, dann die übrigen eingeschalteten in dieser Reihenfolge.",
  "Use this receiver": "Diesen Empfänger verwenden",
  "off": "aus",
  "connected": "verbunden",

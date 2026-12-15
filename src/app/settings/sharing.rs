@@ -718,7 +718,7 @@ impl SettingsView {
                 .text_size(px(12.5))
                 .line_height(px(18.))
                 .text_color(palette.text_secondary)
-                .child(t("Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order. Without a satellite list of its own, this PC shows the first reachable receiver's list."))
+                .child(t("Use the satellite receivers of other devices at home that share them (a PC or an Android device with Alptra TV). This PC's own receiver, when one is plugged in, is always used first; then the receiver already in use, then the others that are on, in this order."))
                 .into_any_element(),
         );
 
