@@ -17,7 +17,8 @@ use crate::daemon::search_tuner::SearchTuner;
 use crate::daemon::status::TunerStatus;
 
 const READER_CAPACITY: usize = 32_768;
-const ANSWER_WITHIN: Duration = Duration::from_secs(6);
+// A receiver whose program was closed for being unused takes ~4.5 s to start again.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(50);
 
 /// One server's connection, kept while its dish has the satellites searched.

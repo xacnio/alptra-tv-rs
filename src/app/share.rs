@@ -532,6 +532,11 @@ impl AlptraApp {
         self.share.server.as_ref().is_some_and(|s| s.has_remote_viewers())
     }
 
+    /// A paired device is connected: it may ask for a channel at any moment.
+    pub(in crate::app) fn share_has_clients(&self) -> bool {
+        self.share.server.as_ref().is_some_and(|s| s.has_clients())
+    }
+
     /// A search, the operator's list or the multi-channel window takes the receiver from the network's clients.
     pub(in crate::app) fn take_receiver_from_clients(&mut self, why: &'static str, cx: &mut Context<Self>) {
         let Some(server) = self.share.server.clone().filter(|s| s.has_remote_viewers()) else { return };
@@ -718,9 +723,10 @@ impl AlptraApp {
         Some(WantedChannel { list_server_id: None, key: None, orbital, sid: Some(i32::from(channel.service_id)), tune })
     }
 
-    /// Whether a network receiver is there to try when this PC's own cannot open a channel.
-    pub(super) fn may_watch_over_network(&self) -> bool {
-        self.share.receivers.is_some()
+    /// Whether a network receiver is there to try when this PC's own cannot open a channel. Made now when it is
+    /// not yet: a channel opened before the first warm-up went to "no receiver" without asking the servers.
+    pub(super) fn may_watch_over_network(&mut self, cx: &mut Context<Self>) -> bool {
+        self.network_receivers_now(cx).is_some()
     }
 
     /// The channel on screen comes over the network.

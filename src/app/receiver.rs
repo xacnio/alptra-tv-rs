@@ -569,8 +569,9 @@ impl AlptraApp {
         });
     }
 
-    /// Whether the receiver's program is idle: no satellite channel on screen or in a tile, no network viewer,
-    /// no current or upcoming recording, no search or list read, and no setup or settings page that may tune it.
+    /// Whether the receiver's program is idle: no satellite channel on screen or in a tile, no network viewer or
+    /// paired device connected, no current or upcoming recording, no search or list read, and no setup or settings
+    /// page that may tune it. A connected device's next ask waited seconds for the program to start, and gave up.
     fn receiver_unused(&self) -> bool {
         let watching_here = !self.in_background
             && (self.share_local_viewer()
@@ -582,6 +583,7 @@ impl AlptraApp {
             && self.setup.is_none()
             && (self.in_background || self.settings_view().is_none())
             && !self.share_has_viewers()
+            && !self.share_has_clients()
             && !self.recording_running()
             && !self.recording_due()
             && !self.search_running()
