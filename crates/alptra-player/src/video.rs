@@ -71,6 +71,12 @@ pub(crate) fn run(session: &Session, source: &VideoSource) -> Result<()> {
                             Err(e) => inner.report(format!("video: {e:#}")),
                         }
                         if first {
+                            // A short probe may not have seen the picture's size; the first frame has it.
+                            let mut info = shared.info.lock().unwrap();
+                            if let Some(video) = info.as_mut().and_then(|i| i.video.as_mut()).filter(|v| v.width == 0) {
+                                unsafe { (video.width, video.height) = ((*frame.0).width as u32, (*frame.0).height as u32) };
+                            }
+                            drop(info);
                             inner.emit(crate::Event::FirstPicture);
                         }
                         first = false;

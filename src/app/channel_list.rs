@@ -322,7 +322,7 @@ impl AlptraApp {
                 ],
             )
         } else {
-            let (signal, quality) = if self.tv.current.is_some() { gauges(self.tv.tuner_status.as_ref()) } else { (None, None) };
+            let (signal, quality) = if self.tv.current.is_some() { gauges(self.signal_status().as_ref()) } else { (None, None) };
             let figure = |v: Option<f32>| v.map_or_else(|| "–".to_owned(), |v| format!("{v:.0}%"));
             (
                 signal.map(|v| v / 100.),
