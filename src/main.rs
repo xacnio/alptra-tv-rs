@@ -50,9 +50,13 @@ fn main() {
         return;
     }
 
-    let Some(mut primary) = instance::claim(instance::MUTEX_NAME, instance::ACTIVATE_EVENT_NAME) else {
+    // ALPTRA_TV_INSTANCE: a copy of its own beside the running one (a paired device tried on one PC).
+    let copy = std::env::var("ALPTRA_TV_INSTANCE").ok().filter(|s| !s.is_empty()).map(|s| format!("-{s}")).unwrap_or_default();
+    let (mutex_name, event_name) =
+        (format!("{}{copy}", instance::MUTEX_NAME), format!("{}{copy}", instance::ACTIVATE_EVENT_NAME));
+    let Some(mut primary) = instance::claim(&mutex_name, &event_name) else {
         diagnostics::write_now("second instance redirected to the running window");
-        instance::signal(instance::ACTIVATE_EVENT_NAME);
+        instance::signal(&event_name);
         return;
     };
 

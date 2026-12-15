@@ -99,7 +99,8 @@ pub(super) async fn ensure_receiver(this: &WeakEntity<AlptraApp>, cx: &mut Async
         app.set_receiver_state(true, "Starting receiver...", cx);
     });
     let location = native_location();
-    let options = DaemonOptions::new(location.daemon_executable(), location.working_directory.clone());
+    let mut options = DaemonOptions::new(location.daemon_executable(), location.working_directory.clone());
+    options.udp_port = super::share::udp_base();
     let mut failure = String::new();
     for attempt in 1..=2 {
         let start = options.clone();
