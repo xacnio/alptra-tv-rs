@@ -615,6 +615,8 @@ impl Session {
             return;
         }
 
+        // The last service's frames still queued would follow the answer and pass for this one.
+        self.drop_stream();
         self.set_watching(Some(channel.clone()), decision.slot);
         self.send_control(&json! { "t" => "watching", "key" => channel.key.as_str(), "slot" => decision.slot });
         self.log(&format!("share: {name} watches {} (slot {})", channel.name, decision.slot));
@@ -749,6 +751,12 @@ impl Session {
                 return;
             }
         }
+    }
+
+    pub fn drop_stream(&self) {
+        let mut queue = lock(&self.queue);
+        queue.stream.clear();
+        queue.stream_bytes = 0;
     }
 
     /// Frames still queued are let go.

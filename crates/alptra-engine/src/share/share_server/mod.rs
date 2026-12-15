@@ -227,6 +227,7 @@ impl Server {
         let (Some(client_id), Some(_)) = (info.client_id, info.watching) else { return };
         let decision = arbiter.release(&client_id);
         session.set_watching(None, -1);
+        session.drop_stream();
         self.apply_release(&mut arbiter, &decision);
     }
 
