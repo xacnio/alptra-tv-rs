@@ -138,7 +138,35 @@ fn set_receive_buffer(socket: &UdpSocket, bytes: i32) {
 /// A bounded queue of datagrams; a reader that falls behind loses the oldest.
 pub struct Reader {
     queue: Arc<(Mutex<ReaderState>, Condvar)>,
-    _subscription: Subscription,
+    _subscription: Option<Subscription>,
+}
+
+type Queue = (Mutex<ReaderState>, Condvar);
+
+fn push(queue: &Queue, capacity: usize, datagram: &[u8]) {
+    let (lock, ready) = queue;
+    if let Ok(mut state) = lock.lock() {
+        if state.items.len() >= capacity {
+            state.items.pop_front();
+        }
+        state.items.push_back(datagram.to_vec());
+        ready.notify_one();
+    }
+}
+
+/// Feeds a reader made by `Reader::fed`; does nothing once the reader is gone.
+#[derive(Clone)]
+pub struct Feeder {
+    queue: Weak<Queue>,
+    capacity: usize,
+}
+
+impl Feeder {
+    pub fn feed(&self, datagram: &[u8]) {
+        if let Some(queue) = self.queue.upgrade() {
+            push(&queue, self.capacity, datagram);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -149,19 +177,17 @@ struct ReaderState {
 
 impl Reader {
     pub fn open(port: u16, capacity: usize) -> io::Result<Self> {
-        let queue: Arc<(Mutex<ReaderState>, Condvar)> = Arc::default();
+        let queue: Arc<Queue> = Arc::default();
         let feed = queue.clone();
-        let subscription = subscribe(port, move |datagram| {
-            let (lock, ready) = &*feed;
-            if let Ok(mut state) = lock.lock() {
-                if state.items.len() >= capacity {
-                    state.items.pop_front();
-                }
-                state.items.push_back(datagram.to_vec());
-                ready.notify_one();
-            }
-        })?;
-        Ok(Self { queue, _subscription: subscription })
+        let subscription = subscribe(port, move |datagram| push(&feed, capacity, datagram))?;
+        Ok(Self { queue, _subscription: Some(subscription) })
+    }
+
+    /// A reader fed by hand instead of a port.
+    pub fn fed(capacity: usize) -> (Self, Feeder) {
+        let queue: Arc<Queue> = Arc::default();
+        let feeder = Feeder { queue: Arc::downgrade(&queue), capacity };
+        (Self { queue, _subscription: None }, feeder)
     }
 
     /// The next datagram, or None after `close` or the timeout.
@@ -204,6 +230,18 @@ impl ReaderHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fed_reader_drops_the_oldest() {
+        let (reader, feeder) = Reader::fed(2);
+        feeder.feed(b"a");
+        feeder.feed(b"b");
+        feeder.feed(b"c");
+        assert_eq!(reader.receive(Duration::from_millis(10)).as_deref(), Some(&b"b"[..]));
+        assert_eq!(reader.receive(Duration::from_millis(10)).as_deref(), Some(&b"c"[..]));
+        drop(reader);
+        feeder.feed(b"d");
+    }
 
     #[test]
     fn two_readers_get_every_datagram() {

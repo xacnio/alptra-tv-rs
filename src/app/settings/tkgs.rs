@@ -9,7 +9,7 @@ use alptra_engine::catalog::satellites::TURKSAT_ORBITAL_TENTHS;
 use alptra_engine::catalog::tkgs_store::{TkgsStoredList, TkgsUpdateReport};
 use alptra_engine::catalog::writer::CatalogWriter;
 use alptra_engine::catalog::{Satellite, TkgsListRow, TkgsMode};
-use alptra_engine::daemon::TunerDaemonClient;
+use alptra_engine::daemon::SearchTuner;
 use futures::StreamExt;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
@@ -588,15 +588,16 @@ impl SettingsView {
     }
 
     fn tkgs_read(&mut self, satellite: Satellite, cx: &mut Context<Self>) {
+        let asked = satellite.clone();
         self.host_call(
             cx,
-            |app, cx| app.begin_search(cx),
+            move |app, cx| app.begin_search(&asked, cx),
             move |view, began, cx| match began {
                 Err(refusal) => {
                     view.tkgs.notice = Some(refusal);
                     cx.notify();
                 }
-                Ok(daemon) => view.tkgs_start_reading(daemon, satellite, cx),
+                Ok(tuner) => view.tkgs_start_reading(tuner, satellite, cx),
             },
         );
     }
@@ -605,7 +606,7 @@ impl SettingsView {
     /// afterwards, whether or not the page still exists.
     fn tkgs_start_reading(
         &mut self,
-        daemon: Arc<TunerDaemonClient>,
+        tuner: Arc<dyn SearchTuner>,
         satellite: Satellite,
         cx: &mut Context<Self>,
     ) {
@@ -618,16 +619,12 @@ impl SettingsView {
 
         let (tell, mut heard) = futures::channel::mpsc::unbounded::<String>();
         let job = tv::blocking(move || {
-            let carriers = CatalogWriter::open(None)
-                .map_err(TkgsStop::from)?
-                .tkgs_carriers(satellite.id);
-            tkgs_update::run(
-                &daemon,
-                &satellite,
-                &carriers,
-                |say| drop(tell.unbounded_send(say)),
-                &cancel,
-            )
+            let read = CatalogWriter::open(None).map_err(TkgsStop::from).and_then(|store| {
+                let carriers = store.tkgs_carriers(satellite.id);
+                tkgs_update::run(tuner.as_ref(), &satellite, &carriers, |say| drop(tell.unbounded_send(say)), &cancel)
+            });
+            tuner.release();
+            read
         });
         cx.spawn(async move |this, cx| {
             while let Some(say) = heard.next().await {

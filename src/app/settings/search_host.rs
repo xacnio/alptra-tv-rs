@@ -1,9 +1,11 @@
-//! Window side of a channel search or operator list read: lending the receiver to the page and taking it
-//! back, and reloading the lists the page wrote.
+//! Window side of a channel search or operator list read: lending the receiver, or a SAT>IP server when none
+//! is plugged in, to the page and taking it back, and reloading the lists the page wrote.
 
 use std::sync::Arc;
 
-use alptra_engine::daemon::TunerDaemonClient;
+use alptra_engine::catalog::Satellite;
+use alptra_engine::daemon::SearchTuner;
+use alptra_engine::share::sat_ip_tuner::SatIpSearchTuner;
 use gpui::Context;
 
 use crate::app::rows::Row;
@@ -23,8 +25,46 @@ impl AlptraApp {
         self.settings_host.search.running
     }
 
-    /// Lends the receiver to a search; returns the reason as text when it cannot.
-    pub(in crate::app) fn begin_search(&mut self, cx: &mut Context<Self>) -> Result<Arc<TunerDaemonClient>, String> {
+    /// Lends the receiver to a search, or a SAT>IP server when none is plugged in; returns the reason as text
+    /// when it cannot.
+    pub(in crate::app) fn begin_search(
+        &mut self,
+        satellite: &Satellite,
+        cx: &mut Context<Self>,
+    ) -> Result<Arc<dyn SearchTuner>, String> {
+        if self.tv.daemon.as_ref().is_some_and(|d| d.is_running()) {
+            return self.begin_local_search(cx);
+        }
+        let store = self.sat_ip_store();
+        if !store.has_servers() {
+            return Err(t("The receiver is not running yet.").to_owned());
+        }
+        let tuner = SatIpSearchTuner::new(store, Some(Arc::new(|line: &str| log::info!("{line}"))));
+        if !tuner.reaches(satellite) {
+            return Err(t("No SAT>IP server has an input for this satellite.").to_owned());
+        }
+        if self.tkgs_check_in_progress() {
+            return Err(t("TKGS is being checked now.").to_owned());
+        }
+        if self.recording {
+            return Err(t("A recording is running. A search would cut it short.").to_owned());
+        }
+        self.settings_host.search.running = true;
+        self.settings_host.search.before = self.tv.current.clone();
+        // The server may have one tuner only: what plays through it lets go.
+        if self.sat_ip.watching {
+            self.tv.next_generation();
+            self.drop_player();
+            self.stop_sat_ip();
+            self.tv.picture_ready = false;
+        }
+        cx.notify();
+        log::info!("search: through the SAT>IP servers");
+        Ok(Arc::new(tuner))
+    }
+
+    /// Lends the receiver plugged in here only; for the automatic list check.
+    pub(in crate::app) fn begin_local_search(&mut self, cx: &mut Context<Self>) -> Result<Arc<dyn SearchTuner>, String> {
         let Some(daemon) = self.tv.daemon.clone().filter(|d| d.is_running()) else {
             return Err(t("The receiver is not running yet.").to_owned());
         };
@@ -51,7 +91,7 @@ impl AlptraApp {
             "search: the receiver was given up{}",
             self.tv.current.as_ref().map(|c| format!(", was on {}", c.name)).unwrap_or_default()
         );
-        Ok(daemon)
+        Ok(daemon as Arc<dyn SearchTuner>)
     }
 
     /// Takes the receiver back and returns to what was playing.

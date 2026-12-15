@@ -303,11 +303,11 @@ impl AlptraApp {
         if self.setup.as_ref().is_none_or(|s| s.tkgs.reading.is_some()) {
             return;
         }
-        let daemon = self.begin_search(cx);
+        let tuner = self.begin_search(&satellite, cx);
         let Some(setup) = self.setup.as_mut() else { return };
         setup.tkgs.confirming = false;
-        let daemon = match daemon {
-            Ok(daemon) => daemon,
+        let tuner = match tuner {
+            Ok(tuner) => tuner,
             Err(refusal) => {
                 setup.tkgs.saying = Some(refusal);
                 cx.notify();
@@ -342,8 +342,10 @@ impl AlptraApp {
         tv::work(
             cx,
             move || -> anyhow::Result<TkgsEnded> {
-                let carriers = CatalogWriter::open(None)?.tkgs_carriers(id);
-                Ok(work::read_tkgs(daemon, satellite, carriers, stop, say))
+                let ended = CatalogWriter::open(None)
+                    .map(|store| work::read_tkgs(tuner.clone(), satellite, store.tkgs_carriers(id), stop, say));
+                tuner.release();
+                ended
             },
             |app, ended, cx| {
                 if let Some(s) = app.setup.as_mut() {
@@ -685,10 +687,10 @@ impl AlptraApp {
         let Some(outcome) = setup.search.outcome.clone() else { return };
         let Some(satellite) = setup.dishes.iter().find(|d| Some(d.id) == setup.search.satellite).cloned() else { return };
         let follow = setup.search.follow_network;
-        let daemon = self.begin_search(cx);
+        let tuner = self.begin_search(&satellite, cx);
         let Some(setup) = self.setup.as_mut() else { return };
-        let daemon = match daemon {
-            Ok(daemon) => daemon,
+        let tuner = match tuner {
+            Ok(tuner) => tuner,
             Err(refusal) => {
                 log::info!("search: the receiver was refused: {refusal}");
                 setup.search.notice = Some(refusal);
@@ -718,7 +720,11 @@ impl AlptraApp {
         .detach();
         tv::work(
             cx,
-            move || work::search(daemon, satellite, follow, outcome, stop, changed),
+            move || {
+                let ended = work::search(tuner.clone(), satellite, follow, outcome, stop, changed);
+                tuner.release();
+                ended
+            },
             |app, ended, cx| {
                 if let Some(s) = app.setup.as_mut() {
                     s.search.running = None;

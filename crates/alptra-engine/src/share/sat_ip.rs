@@ -87,6 +87,33 @@ pub mod sat_ip_rtp {
     }
 }
 
+/// A tuner's state from the server's RTCP report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SatIpSignal {
+    /// 0 to 255.
+    pub level: u8,
+    pub locked: bool,
+    /// 0 to 15.
+    pub quality: u8,
+}
+
+/// Reads `tuner=feID,level,lock,quality,...` from an RTCP packet; the rest of it is skipped.
+pub fn parse_signal(packet: &[u8]) -> Option<SatIpSignal> {
+    let at = packet.windows(6).position(|w| w == b"tuner=")? + 6;
+    let end = packet[at..].iter().position(|b| matches!(b, b';' | 0 | b'\r' | b'\n')).map_or(packet.len(), |n| at + n);
+    let text = std::str::from_utf8(&packet[at..end]).ok()?;
+    let fields: Vec<&str> = text.split(',').map(str::trim).collect();
+    if fields.len() < 4 {
+        return None;
+    }
+    let level: u16 = fields[1].parse().ok()?;
+    let quality: u16 = fields[3].parse().ok()?;
+    Some(SatIpSignal { level: level.min(255) as u8, locked: fields[2] == "1", quality: quality.min(15) as u8 })
+}
+
+/// Reports sent before a tune may arrive just after it.
+const REPORT_SETTLES: Duration = Duration::from_millis(300);
+
 /// Where a session's MPEG-TS goes, on its receiving thread.
 pub type SatIpSink = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
@@ -103,6 +130,9 @@ struct Control {
     stream: TcpStream,
     reader: BufReader<TcpStream>,
     uri: String,
+    /// The stream's own URI, or the server's root when it gave no stream id.
+    base: String,
+    has_stream_id: bool,
     session: String,
     sequence: u32,
 }
@@ -115,6 +145,8 @@ pub struct SatIpSession {
     rtp: Mutex<Option<Arc<UdpSocket>>>,
     rtcp: Mutex<Option<UdpSocket>>,
     last_packet: Mutex<Option<Instant>>,
+    tuned_at: Mutex<Instant>,
+    signal: Mutex<Option<(SatIpSignal, Instant)>>,
     disposed: AtomicBool,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -151,6 +183,8 @@ impl SatIpSession {
             rtp: Mutex::new(None),
             rtcp: Mutex::new(None),
             last_packet: Mutex::new(None),
+            tuned_at: Mutex::new(Instant::now()),
+            signal: Mutex::new(None),
             disposed: AtomicBool::new(false),
             threads: Mutex::new(Vec::new()),
         })
@@ -163,6 +197,23 @@ impl SatIpSession {
 
     pub fn is_open(&self) -> bool {
         !self.disposed.load(Ordering::SeqCst) && lock(&self.control).is_some()
+    }
+
+    /// The last report made after the last tune.
+    pub fn signal(&self) -> Option<SatIpSignal> {
+        let since = *lock(&self.tuned_at) + REPORT_SETTLES;
+        lock(&self.signal).filter(|(_, at)| *at >= since).map(|(signal, _)| signal)
+    }
+
+    /// Whether the server sends RTCP reports at all.
+    pub fn reports(&self) -> bool {
+        lock(&self.signal).is_some()
+    }
+
+    /// Whether packets came after the last tune.
+    pub fn sending(&self) -> bool {
+        let since = *lock(&self.tuned_at) + REPORT_SETTLES;
+        self.last_packet_at().is_some_and(|at| at >= since)
     }
 
     /// Reserves the tuner and waits for its first packet, within `within` and 9 seconds at most.
@@ -182,11 +233,47 @@ impl SatIpSession {
             bail!("Invalid SAT>IP endpoint");
         }
         let until = Instant::now() + within.min(OPEN_BUDGET);
-        let result = self.open_within(host, port as u16, tune, until, cancel);
+        let result = self.open_within(host, port as u16, tune, until, cancel, true);
         if result.is_err() {
             self.dispose();
         }
         result
+    }
+
+    /// Reserves the tuner without waiting for a packet: a carrier with no signal sends none.
+    pub fn reserve(self: &Arc<Self>, host: &str, port: i32, tune: &SatIpTune, cancel: Option<&Cancel>) -> Result<()> {
+        if host.trim().is_empty()
+            || host.chars().any(|c| c <= ' ' || "/?#@".contains(c))
+            || !(1..=65535).contains(&port)
+            || lock(&self.control).is_some()
+        {
+            bail!("Invalid SAT>IP endpoint");
+        }
+        let result = self.open_within(host, port as u16, tune, Instant::now() + OPEN_BUDGET, cancel, false);
+        if result.is_err() {
+            self.dispose();
+        }
+        result
+    }
+
+    /// Moves the open stream to another carrier with PLAY.
+    pub fn retune(&self, tune: &SatIpTune) -> Result<()> {
+        let query = tune.query()?;
+        {
+            let mut guard = lock(&self.control);
+            let control = guard.as_mut().ok_or_else(|| io::Error::other("Session closed"))?;
+            control.uri = format!("{}?{query}", control.base);
+        }
+        *lock(&self.tuned_at) = Instant::now();
+        let abort = || self.stop.is_cancelled();
+        let played = self.request("PLAY", "", Instant::now() + REQUEST_BUDGET, &abort);
+        if let Some(control) = lock(&self.control).as_mut() {
+            if control.has_stream_id {
+                control.uri = control.base.clone();
+            }
+        }
+        played?;
+        Ok(())
     }
 
     fn open_within(
@@ -196,6 +283,7 @@ impl SatIpSession {
         tune: &SatIpTune,
         until: Instant,
         cancel: Option<&Cancel>,
+        wait_first: bool,
     ) -> Result<()> {
         let abort = || self.stop.is_cancelled() || cancel.is_some_and(Cancel::is_cancelled) || Instant::now() >= until;
         let address = (host, port)
@@ -231,6 +319,7 @@ impl SatIpSession {
         let (rtp, rtcp) = pair.ok_or_else(|| io::Error::other("No RTP port pair available"))?;
         let local_port = rtp.local_addr()?.port();
         let rtp = Arc::new(rtp);
+        let reports = rtcp.try_clone()?;
         *lock(&self.rtp) = Some(rtp.clone());
         *lock(&self.rtcp) = Some(rtcp);
 
@@ -239,6 +328,8 @@ impl SatIpSession {
             reader: BufReader::new(stream.try_clone()?),
             stream,
             uri: format!("rtsp://{authority}/?{}", tune.query()?),
+            base: format!("rtsp://{authority}/"),
+            has_stream_id: false,
             session: String::new(),
             sequence: 0,
         });
@@ -265,6 +356,8 @@ impl SatIpSession {
         if let Some(control) = lock(&self.control).as_mut() {
             control.session = session;
             if let Some(uri) = uri {
+                control.base = uri.clone();
+                control.has_stream_id = true;
                 control.uri = uri;
             }
         }
@@ -274,9 +367,13 @@ impl SatIpSession {
         let arrived = first.clone();
         let receive = thread::spawn(move || receiving.receive_loop(&rtp, address, server_port, &arrived));
         lock(&self.threads).push(receive);
+        let reporting = self.clone();
+        let report = thread::spawn(move || reporting.report_loop(&reports, address));
+        lock(&self.threads).push(report);
 
+        *lock(&self.tuned_at) = Instant::now();
         self.request("PLAY", "", until, &abort)?;
-        if first.wait(until.saturating_duration_since(Instant::now()), abort).is_none() {
+        if wait_first && first.wait(until.saturating_duration_since(Instant::now()), abort).is_none() {
             return Err(timed_out().into());
         }
 
@@ -312,6 +409,27 @@ impl SatIpSession {
             (self.sink)(&buffer[offset..offset + size]);
             *lock(&self.last_packet) = Some(Instant::now());
             first.set(());
+        }
+    }
+
+    fn report_loop(&self, rtcp: &UdpSocket, address: IpAddr) {
+        let mut buffer = vec![0u8; 4096];
+        if rtcp.set_read_timeout(Some(POLL)).is_err() {
+            return;
+        }
+        while !self.stop.is_cancelled() {
+            let (length, from) = match rtcp.recv_from(&mut buffer) {
+                Ok(received) => received,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
+                Err(_) => return,
+            };
+            if from.ip() != address {
+                continue;
+            }
+            if let Some(signal) = parse_signal(&buffer[..length]) {
+                *lock(&self.signal) = Some((signal, Instant::now()));
+            }
         }
     }
 
@@ -479,6 +597,19 @@ mod tests {
         assert!(tune.query().is_err());
         assert!(SatIpTune::new(99, 29900, 'v', 1).query().is_err());
         assert!(SatIpTune::new(11054, 29900, 'v', 0).query().is_err());
+    }
+
+    #[test]
+    fn signal_from_rtcp() {
+        let mut packet = vec![0x80, 204, 0, 20, 0, 0, 0, 0];
+        packet.extend_from_slice(b"SES1\0\0\0\0ver=1.0;src=1;tuner=1,224,1,13,11054.00,h,dvbs2,8psk,on,0.35,29900,34;pids=0\0");
+        assert_eq!(parse_signal(&packet), Some(SatIpSignal { level: 224, locked: true, quality: 13 }));
+        assert_eq!(
+            parse_signal(b"tuner=2,40,0,0,,,,,,,,"),
+            Some(SatIpSignal { level: 40, locked: false, quality: 0 })
+        );
+        assert_eq!(parse_signal(b"ver=1.0;src=1"), None);
+        assert_eq!(parse_signal(b"tuner=1,x,1,3"), None);
     }
 
     fn rtp(first: u8, extra: &[u8], packets: usize, padding: usize) -> Vec<u8> {

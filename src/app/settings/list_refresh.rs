@@ -147,8 +147,8 @@ impl AlptraApp {
         if self.settings_host.refresh.running.is_some() {
             return;
         }
-        let daemon = match self.begin_search(cx) {
-            Ok(daemon) => daemon,
+        let tuner = match self.begin_local_search(cx) {
+            Ok(tuner) => tuner,
             Err(refusal) => {
                 log::info!("tkgs refresh: {refusal}");
                 if forced {
@@ -173,7 +173,7 @@ impl AlptraApp {
                 return Ok(Ended::NotDue);
             }
             let carriers = store.tkgs_carriers(satellite.id);
-            let outcome = tkgs_update::run(&daemon, &satellite, &carriers, |_| {}, &cancel)?;
+            let outcome = tkgs_update::run(tuner.as_ref(), &satellite, &carriers, |_| {}, &cancel)?;
             let stamp = |store: &mut CatalogWriter| store.set_int(LAST_READ_KEY, now_secs() as i32);
             if outcome.lists.is_empty() {
                 // No lock at all means no signal, not a missing list: the next start retries.

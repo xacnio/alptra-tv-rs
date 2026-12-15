@@ -1,5 +1,5 @@
-//! The receiver side of a scan and an operator list read, on a dedicated thread: tune, wait for lock, lift the
-//! mirror's filter and read the mirror for a while. The window is notified of changes.
+//! The receiver side of a scan and an operator list read, on a dedicated thread: tune, wait for lock and read
+//! the carrier's stream for a while. The window is notified of changes.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,10 +7,8 @@ use std::time::{Duration, Instant};
 
 use alptra_engine::catalog::models::{Satellite, Transponder};
 use alptra_engine::catalog::tkgs_store::TkgsCarrier;
-use alptra_engine::catalog::tune;
-use alptra_engine::daemon::client::{ChannelPids, TunerDaemonClient};
-use alptra_engine::daemon::loopback::Reader;
 use alptra_engine::daemon::scan::{ServiceScan, ServiceScanner};
+use alptra_engine::daemon::search_tuner::SearchTuner;
 use alptra_engine::daemon::status::TunerStatus;
 use alptra_engine::daemon::tkgs::{TkgsRead, TkgsReader};
 use futures::channel::mpsc::UnboundedSender;
@@ -38,29 +36,14 @@ fn stopped(stop: &AtomicBool) -> bool {
     stop.load(Ordering::Relaxed)
 }
 
-/// Tunes the receiver to a carrier via the dish's LNB and switch; None when the dish cannot reach it.
-fn tune_to(daemon: &TunerDaemonClient, satellite: &Satellite, carrier: &Transponder) -> Option<anyhow::Result<()>> {
-    let p = tune::resolve(satellite, carrier)?;
-    Some(daemon.tune(
-        p.lband_khz,
-        p.symbol_rate_ksps,
-        p.lnb_voltage,
-        p.tone_khz,
-        p.diseqc_port,
-        p.diseqc_uncommitted,
-        p.tone_burst,
-        p.diseqc_repeat,
-    ))
-}
-
 /// The status once the carrier locks; None if it does not lock in time or the run is stopped.
-fn wait_for_lock(daemon: &TunerDaemonClient, stop: &AtomicBool, what: &str) -> Option<TunerStatus> {
+fn wait_for_lock(tuner: &dyn SearchTuner, stop: &AtomicBool, what: &str) -> Option<TunerStatus> {
     let until = Instant::now() + LOCK_WITHIN;
     while Instant::now() < until {
         if stopped(stop) {
             return None;
         }
-        match daemon.status(STATUS_WITHIN) {
+        match tuner.status(STATUS_WITHIN) {
             Ok(status) if status.locked => return Some(status),
             Ok(_) => {}
             // A missed reply is not a lock failure; the next poll decides.
@@ -71,17 +54,15 @@ fn wait_for_lock(daemon: &TunerDaemonClient, stop: &AtomicBool, what: &str) -> O
     None
 }
 
-/// Reads the mirror for `window` from its first datagram, passing each datagram to `feed`.
-/// Selecting service zero with every PID unknown lifts the mirror's filter; it follows the tune on one pipe.
+/// Reads the carrier's whole stream for `window` from its first datagram, passing each datagram to `feed`.
 fn read_mirror(
-    daemon: &TunerDaemonClient,
+    tuner: &dyn SearchTuner,
     window: Duration,
     stop: &AtomicBool,
     what: &str,
     mut feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
-    let socket = Reader::open(daemon.options().mirror_udp_port(), 32768)?;
-    daemon.set_channel(&ChannelPids::service(0))?;
+    let socket = tuner.stream()?;
     let deadline = Instant::now() + window + STREAM_STARTS_WITHIN;
     let mut first: Option<Instant> = None;
     while !stopped(stop) && Instant::now() < deadline {
@@ -93,14 +74,14 @@ fn read_mirror(
         }
     }
     if first.is_none() {
-        log::info!("{what}: nothing arrived on the mirror socket");
+        log::info!("{what}: nothing arrived from the carrier");
     }
     Ok(())
 }
 
 /// Walks the carriers from where the outcome left off; the network may append carriers along the way.
 pub(super) fn search(
-    daemon: Arc<TunerDaemonClient>,
+    tuner: Arc<dyn SearchTuner>,
     satellite: Satellite,
     follow_network: bool,
     outcome: Arc<Mutex<SearchOutcome>>,
@@ -132,7 +113,7 @@ pub(super) fn search(
         let finish = |o: &mut SearchOutcome| o.next = at + 1;
 
         set(Stage::Tuning);
-        match tune_to(&daemon, &satellite, &carrier) {
+        match tuner.tune(&satellite, &carrier) {
             None => {
                 log::info!("search: {title} is outside what this dish reaches");
                 update(&|o: &mut SearchOutcome| {
@@ -151,7 +132,7 @@ pub(super) fn search(
             }
             Some(Ok(())) => {}
         }
-        let Some(locked) = wait_for_lock(&daemon, &stop, "search") else {
+        let Some(locked) = wait_for_lock(tuner.as_ref(), &stop, "search") else {
             if stopped(&stop) {
                 set(Stage::Waiting);
                 return Ended::Stopped;
@@ -169,7 +150,7 @@ pub(super) fn search(
         });
         let mut scanner = ServiceScanner::new();
         let window = if want_network { READ_FOR_NETWORK } else { READ_FOR };
-        let read = read_mirror(&daemon, window, &stop, "search", |data| scanner.feed(data));
+        let read = read_mirror(tuner.as_ref(), window, &stop, "search", |data| scanner.feed(data));
         if stopped(&stop) {
             set(Stage::Waiting);
             return Ended::Stopped;
@@ -212,7 +193,7 @@ pub(super) enum TkgsEnded {
 
 /// Tries the carriers the operator broadcasts its list on, in turn; the first that yields a table wins.
 pub(super) fn read_tkgs(
-    daemon: Arc<TunerDaemonClient>,
+    tuner: Arc<dyn SearchTuner>,
     satellite: Satellite,
     carriers: Vec<TkgsCarrier>,
     stop: Arc<AtomicBool>,
@@ -231,7 +212,7 @@ pub(super) fn read_tkgs(
             symbol_rate_ksps: carrier.symbol_rate_ksps,
             polarisation: carrier.polarisation,
         };
-        let tuned = tune_to(&daemon, &satellite, &as_transponder);
+        let tuned = tuner.tune(&satellite, &as_transponder);
         let Some(tuned) = tuned else {
             log::info!("tkgs: {place} is outside what this dish reaches");
             continue;
@@ -242,7 +223,7 @@ pub(super) fn read_tkgs(
             log::info!("tkgs: {place} could not be tuned: {e}");
             continue;
         }
-        if wait_for_lock(&daemon, &stop, "tkgs").is_none() {
+        if wait_for_lock(tuner.as_ref(), &stop, "tkgs").is_none() {
             if stopped(&stop) {
                 return TkgsEnded::Stopped;
             }
@@ -252,7 +233,7 @@ pub(super) fn read_tkgs(
         let _ = say.unbounded_send(f("Reading the list from {0}", &[&place]));
         let mut table = TkgsReader::new();
         let mut transport = ServiceScanner::new();
-        let read = read_mirror(&daemon, TKGS_READ_FOR, &stop, "tkgs", |data| {
+        let read = read_mirror(tuner.as_ref(), TKGS_READ_FOR, &stop, "tkgs", |data| {
             table.feed(data);
             transport.feed(data);
         });

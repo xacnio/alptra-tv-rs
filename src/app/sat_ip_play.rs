@@ -50,6 +50,10 @@ impl AlptraApp {
         self.sat_ip.receivers = None;
     }
 
+    pub(in crate::app) fn sat_ip_store(&mut self) -> Arc<SatIpStore> {
+        self.sat_ip.store()
+    }
+
     pub(super) fn sat_ip_preferred(&mut self) -> bool {
         let store = self.sat_ip.store();
         store.has_servers() && store.preferred()

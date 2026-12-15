@@ -3,6 +3,7 @@
 pub mod sat_ip;
 pub mod sat_ip_discovery;
 pub mod sat_ip_receivers;
+pub mod sat_ip_tuner;
 pub mod share_backend;
 pub mod share_client;
 pub mod share_frames;

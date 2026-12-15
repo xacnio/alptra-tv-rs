@@ -7,11 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use alptra_engine::catalog::tkgs_store::{TkgsCarrier, TkgsCategoryRow};
-use alptra_engine::catalog::{tune, Satellite, TkgsListRow, TkgsServiceRow, Transponder};
-use alptra_engine::daemon::loopback::Reader;
+use alptra_engine::catalog::{Satellite, TkgsListRow, TkgsServiceRow, Transponder};
 use alptra_engine::daemon::scan::{ServiceScan, ServiceScanner};
 use alptra_engine::daemon::tkgs::{TkgsRead, TkgsReader};
-use alptra_engine::daemon::{ChannelPids, TunerDaemonClient};
+use alptra_engine::daemon::SearchTuner;
 
 use crate::i18n::f;
 
@@ -54,7 +53,7 @@ impl From<anyhow::Error> for TkgsStop {
 
 /// Tries the carriers in turn; blocking, so run it off the UI thread. `say` receives progress messages.
 pub fn run(
-    daemon: &TunerDaemonClient,
+    tuner: &dyn SearchTuner,
     satellite: &Satellite,
     carriers: &[TkgsCarrier],
     say: impl Fn(String),
@@ -84,33 +83,24 @@ pub fn run(
             symbol_rate_ksps: carrier.symbol_rate_ksps,
             polarisation: carrier.polarisation,
         };
-        let Some(tuned) = tune::resolve(satellite, &as_transponder) else {
+        say(f("Trying {0}", &[&place]));
+        log::info!("tkgs: trying {place}, table pid {}", carrier.table_pid);
+        let Some(tuned) = tuner.tune(satellite, &as_transponder) else {
             log::info!("tkgs: {place} is outside what this dish reaches");
             continue;
         };
-        say(f("Trying {0}", &[&place]));
-        log::info!("tkgs: trying {place}, table pid {}", carrier.table_pid);
-        if let Err(e) = daemon.tune(
-            tuned.lband_khz,
-            tuned.symbol_rate_ksps,
-            tuned.lnb_voltage,
-            tuned.tone_khz,
-            tuned.diseqc_port,
-            tuned.diseqc_uncommitted,
-            tuned.tone_burst,
-            tuned.diseqc_repeat,
-        ) {
+        if let Err(e) = tuned {
             log::info!("tkgs: {place} could not be tuned: {e}");
             continue;
         }
-        if !locked(daemon, cancel)? {
+        if !locked(tuner, cancel)? {
             log::info!("tkgs: {place} did not lock");
             unlocked += 1;
             continue;
         }
         outcome.locked = true;
         say(f("Reading the list from {0}", &[&place]));
-        let (table, transport) = read(daemon, cancel)?;
+        let (table, transport) = read(tuner, cancel)?;
         outcome.sections = table.sections;
         log::info!(
             "tkgs: {} sections, {} lists, {} categories from {place}",
@@ -198,11 +188,11 @@ pub fn fill(
 }
 
 /// Waits for the carrier to lock; a timed-out status query is not the reader giving up.
-fn locked(daemon: &TunerDaemonClient, cancel: &AtomicBool) -> Result<bool, TkgsStop> {
+fn locked(tuner: &dyn SearchTuner, cancel: &AtomicBool) -> Result<bool, TkgsStop> {
     let until = Instant::now() + LOCK_WITHIN;
     while Instant::now() < until {
         stop_if(cancel)?;
-        match daemon.status(STATUS_WITHIN) {
+        match tuner.status(STATUS_WITHIN) {
             Ok(status) if status.locked => return Ok(true),
             Ok(_) => {}
             Err(e) => log::info!("tkgs: status not read: {e}"),
@@ -213,18 +203,16 @@ fn locked(daemon: &TunerDaemonClient, cancel: &AtomicBool) -> Result<bool, TkgsS
     Ok(false)
 }
 
-/// Reads the mirror for a while. Service zero with all pids unknown lifts the mirror's filter so the tables
-/// pass; the window is counted from the first datagram, not from the tune.
+/// Reads the carrier's whole stream for a while; the window is counted from the first datagram, not from the
+/// tune.
 fn read(
-    daemon: &TunerDaemonClient,
+    tuner: &dyn SearchTuner,
     cancel: &AtomicBool,
 ) -> Result<(TkgsRead, ServiceScan), TkgsStop> {
     let mut table = TkgsReader::new();
     let mut transport = ServiceScanner::new();
-    let socket =
-        Reader::open(daemon.options().mirror_udp_port(), 32_768).map_err(anyhow::Error::from)?;
+    let socket = tuner.stream()?;
     let result = (|| -> Result<(), TkgsStop> {
-        daemon.set_channel(&ChannelPids::service(0))?;
         let deadline = Instant::now() + READ_FOR + STREAM_STARTS_WITHIN;
         let mut first: Option<Instant> = None;
         let mut packets = 0u64;
@@ -242,7 +230,7 @@ fn read(
             }
         }
         if packets == 0 {
-            log::info!("tkgs: nothing arrived on the mirror socket");
+            log::info!("tkgs: nothing arrived from the carrier");
         }
         Ok(())
     })();

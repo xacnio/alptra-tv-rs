@@ -794,6 +794,7 @@
  "Reads and compares the broadcast now. It stays quiet when nothing changed; real changes are applied and shown with their list names.": "Yayını şimdi okuyup karşılaştırır. Değişiklik yoksa sessizce tamamlanır; gerçek değişiklikler uygulanır ve liste adlarıyla gösterilir.",
  "Check": "Kontrol et",
  "TKGS is being checked now.": "TKGS şu anda kontrol ediliyor.",
+ "No SAT>IP server has an input for this satellite.": "Bu uydu için girişi olan bir SAT>IP sunucusu yok.",
  "Checking TKGS channel lists...": "TKGS kanal listeleri kontrol ediliyor...",
  "Comparing TKGS channel lists...": "TKGS kanal listeleri karşılaştırılıyor...",
  "Applying TKGS channel list updates...": "TKGS kanal listesi güncellemeleri uygulanıyor...",

@@ -794,6 +794,7 @@
  "Reads and compares the broadcast now. It stays quiet when nothing changed; real changes are applied and shown with their list names.": "Liest und vergleicht die Ausstrahlung jetzt. Ohne Änderungen bleibt die Prüfung still; tatsächliche Änderungen werden übernommen und mit den Listennamen angezeigt.",
  "Check": "Prüfen",
  "TKGS is being checked now.": "TKGS wird gerade geprüft.",
+ "No SAT>IP server has an input for this satellite.": "Kein SAT>IP-Server hat einen Eingang für diesen Satelliten.",
  "Checking TKGS channel lists...": "TKGS-Senderlisten werden geprüft...",
  "Comparing TKGS channel lists...": "TKGS-Senderlisten werden verglichen...",
  "Applying TKGS channel list updates...": "TKGS-Senderlistenaktualisierungen werden übernommen...",

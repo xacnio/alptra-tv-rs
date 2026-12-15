@@ -9,10 +9,9 @@ use std::time::{Duration, Instant};
 
 use alptra_engine::catalog::scan_merge::{ScanChannelRow, ScanMergeReport, ShownListEntry, ShownListReport};
 use alptra_engine::catalog::writer::CatalogWriter;
-use alptra_engine::catalog::{tune, ChannelCatalog, Satellite, Transponder};
-use alptra_engine::daemon::loopback::Reader;
+use alptra_engine::catalog::{ChannelCatalog, Satellite, Transponder};
 use alptra_engine::daemon::scan::{self as psi, ServiceScan, ServiceScanner};
-use alptra_engine::daemon::{ChannelPids, TunerDaemonClient, TunerStatus};
+use alptra_engine::daemon::{SearchTuner, TunerStatus};
 use futures::StreamExt;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
@@ -155,6 +154,12 @@ const STATUS_WITHIN: Duration = Duration::from_secs(2);
 const STREAM_STARTS_WITHIN: Duration = Duration::from_secs(6);
 /// A blind acquisition takes the daemon up to about four seconds.
 const SWEEP_LOCK_WITHIN: Duration = Duration::from_secs(6);
+/// A tuner given the right symbol rate locks well within this.
+const PROBE_LOCK_WITHIN: Duration = Duration::from_secs(3);
+/// Symbol rates tried by a tuner that cannot find the rate itself, most common first.
+const PROBE_RATES: [u32; 5] = [27_500, 30_000, 22_000, 45_000, 7_200];
+/// Levels spread less than this say nothing about where the carriers are.
+const LEVEL_SPREAD: u8 = 16;
 
 // The page's estimates use the same timeouts as the search.
 pub const ESTIMATED_CARRIER_SECONDS: u32 = 5;
@@ -190,6 +195,20 @@ pub struct ChannelSearch {
     sweep_complete: bool,
     sweep_polarisation: usize,
     sweep_frequency: u32,
+    /// Without blind acquisition: the level at each step of the first pass.
+    probe_levels: Vec<(char, u32, Option<u8>)>,
+    /// The steps tried again at the other rates, and the next one.
+    probe_again: Option<Vec<(char, u32)>>,
+    probe_next: usize,
+    /// The network's carrier list was read, at the first lock of a sweep or from the first row.
+    network_read: bool,
+}
+
+/// One try of a carrier at a given rate.
+enum Probe {
+    Locked(f64),
+    Level(Option<u8>),
+    Unreachable,
 }
 
 fn apart(a: u32, b: u32) -> u32 {
@@ -206,6 +225,10 @@ impl ChannelSearch {
             sweep_complete: false,
             sweep_polarisation: 0,
             sweep_frequency: 0,
+            probe_levels: Vec::new(),
+            probe_again: None,
+            probe_next: 0,
+            network_read: false,
         }
     }
 
@@ -220,7 +243,7 @@ impl ChannelSearch {
     /// Runs on its own thread; `report` is called on every change.
     pub fn run(
         &mut self,
-        daemon: &TunerDaemonClient,
+        tuner: &dyn SearchTuner,
         request: &SearchRequest,
         stop: &AtomicBool,
         report: &mut dyn FnMut(&SearchOutcome),
@@ -231,7 +254,11 @@ impl ChannelSearch {
         }
         if let Some(blind) = &request.blind {
             if !self.sweep_complete {
-                self.sweep(daemon, blind, &request.known, stop, report)?;
+                if tuner.acquires_blind() {
+                    self.sweep(tuner, blind, &request.known, stop, report)?;
+                } else {
+                    self.probe_sweep(tuner, blind, request, stop, report)?;
+                }
             }
         }
         log::info!(
@@ -252,10 +279,15 @@ impl ChannelSearch {
                 return Err(Stop::Cancelled);
             }
             let index = self.next_row;
-            let want_network = request.follow_network && index == 0;
+            // Read already by the sweep.
+            if self.outcome.rows[index].stage == SearchStage::Done {
+                self.next_row += 1;
+                continue;
+            }
+            let want_network = request.follow_network && !self.network_read && index == 0;
             let title = self.outcome.rows[index].title();
             log::info!("search: carrier {} of {}, {title}", index + 1, self.outcome.rows.len());
-            self.read_row(daemon, index, want_network, stop, report)?;
+            self.read_row(tuner, index, want_network, stop, report)?;
             self.next_row += 1;
         }
         Ok(())
@@ -263,37 +295,28 @@ impl ChannelSearch {
 
     fn read_row(
         &mut self,
-        daemon: &TunerDaemonClient,
+        tuner: &dyn SearchTuner,
         index: usize,
         want_network: bool,
         stop: &AtomicBool,
         report: &mut dyn FnMut(&SearchOutcome),
     ) -> Result<(), Stop> {
         let title = self.outcome.rows[index].title();
-        let Some(tune) = tune::resolve(&self.satellite, &self.outcome.rows[index].carrier) else {
+        self.outcome.rows[index].stage = SearchStage::Tuning;
+        report(&self.outcome);
+        let Some(tuned) = tuner.tune(&self.satellite, &self.outcome.rows[index].carrier) else {
             self.outcome.rows[index].stage = SearchStage::Unreachable;
             log::info!("search: {title} is outside what this dish reaches");
             report(&self.outcome);
             return Ok(());
         };
-        self.outcome.rows[index].stage = SearchStage::Tuning;
-        report(&self.outcome);
-        if let Err(e) = daemon.tune(
-            tune.lband_khz,
-            tune.symbol_rate_ksps,
-            tune.lnb_voltage,
-            tune.tone_khz,
-            tune.diseqc_port,
-            tune.diseqc_uncommitted,
-            tune.tone_burst,
-            tune.diseqc_repeat,
-        ) {
+        if let Err(e) = tuned {
             self.outcome.rows[index].stage = SearchStage::Failed;
             log::info!("search: {title} could not be tuned: {e}");
             report(&self.outcome);
             return Ok(());
         }
-        let Some(locked) = wait_for_lock(daemon, stop, LOCK_WITHIN)? else {
+        let Some(locked) = wait_for_lock(tuner, stop, LOCK_WITHIN)? else {
             self.outcome.rows[index].stage = SearchStage::NoSignal;
             log::info!("search: {title} did not lock");
             report(&self.outcome);
@@ -302,7 +325,7 @@ impl ChannelSearch {
         self.outcome.rows[index].snr_db = locked.snr_db();
         self.outcome.rows[index].stage = SearchStage::Reading;
         report(&self.outcome);
-        let scan = match read_carrier(daemon, if want_network { READ_FOR_NETWORK } else { READ_FOR }, stop) {
+        let scan = match read_carrier(tuner, if want_network { READ_FOR_NETWORK } else { READ_FOR }, stop) {
             Ok(scan) => scan,
             Err(Stop::Cancelled) => return Err(Stop::Cancelled),
             Err(Stop::Failed(e)) => {
@@ -312,8 +335,12 @@ impl ChannelSearch {
                 return Ok(());
             }
         };
+        if self.outcome.rows[index].from_sweep {
+            correct_from_network(&mut self.outcome.rows[index].carrier, &scan);
+        }
         collect(&mut self.outcome.rows[index], &scan);
         if want_network {
+            self.network_read = true;
             self.follow_network(&scan);
         }
         report(&self.outcome);
@@ -361,7 +388,7 @@ impl ChannelSearch {
     /// Sweeps the band one polarisation at a time, adding a row for every carrier that locks.
     fn sweep(
         &mut self,
-        daemon: &TunerDaemonClient,
+        tuner: &dyn SearchTuner,
         range: &BlindRange,
         known: &[Transponder],
         stop: &AtomicBool,
@@ -393,19 +420,9 @@ impl ChannelSearch {
                     symbol_rate_ksps: 0,
                     polarisation,
                 };
-                if let Some(tune) = tune::resolve(&self.satellite, &probe) {
-                    let tuned = daemon.tune(
-                        tune.lband_khz,
-                        0,
-                        tune.lnb_voltage,
-                        tune.tone_khz,
-                        tune.diseqc_port,
-                        tune.diseqc_uncommitted,
-                        tune.tone_burst,
-                        tune.diseqc_repeat,
-                    );
+                if let Some(tuned) = tuner.tune(&self.satellite, &probe) {
                     let locked = match tuned {
-                        Ok(()) => wait_for_lock(daemon, stop, SWEEP_LOCK_WITHIN)?,
+                        Ok(()) => wait_for_lock(tuner, stop, SWEEP_LOCK_WITHIN)?,
                         Err(e) => {
                             log::info!("search: blind step {frequency} MHz {polarisation} failed: {e}");
                             None
@@ -432,15 +449,128 @@ impl ChannelSearch {
         Ok(())
     }
 
-    /// A blind lock: skipped if a listed carrier is nearby; matched to the satellite's own carrier if it has one.
-    fn found(&mut self, frequency: u32, rate: u32, polarisation: char, snr: f64, known: &[Transponder]) {
+    /// For a tuner without blind acquisition: one pass at the most common rate, reading the level on the way,
+    /// then the other rates where the level stood out. The first lock reads the network's list when wanted,
+    /// and the carriers it names are not probed.
+    fn probe_sweep(
+        &mut self,
+        tuner: &dyn SearchTuner,
+        range: &BlindRange,
+        request: &SearchRequest,
+        stop: &AtomicBool,
+        report: &mut dyn FnMut(&SearchOutcome),
+    ) -> Result<(), Stop> {
+        let known = request.known.as_slice();
+        let first_rate = PROBE_RATES[0];
+        if self.outcome.sweep_steps == 0 {
+            self.outcome.sweep_steps = range.steps();
+            self.sweep_frequency = range.from_mhz;
+            log::info!(
+                "search: probe sweep {}-{} MHz {:?}, {} steps, then the other rates where the level rises",
+                range.from_mhz,
+                range.to_mhz,
+                range.polarisations,
+                range.steps()
+            );
+        }
+        while self.sweep_polarisation < range.polarisations.len() {
+            let polarisation = range.polarisations[self.sweep_polarisation];
+            while self.sweep_frequency <= range.to_mhz {
+                Self::check(stop)?;
+                let frequency = self.sweep_frequency;
+                self.outcome.sweeping = Some(format!("{frequency} MHz {polarisation}"));
+                report(&self.outcome);
+                let mut next = frequency + BlindRange::STEP_MHZ;
+                if !self.listed_near(frequency, polarisation, first_rate) {
+                    match self.probe(tuner, frequency, first_rate, polarisation, stop)? {
+                        Probe::Locked(snr) => {
+                            let at = self.outcome.rows.len();
+                            self.found(frequency, first_rate, polarisation, snr, known);
+                            next = frequency + BlindRange::STEP_MHZ.max((first_rate as f64 * 1.35 / 1000.0).ceil() as u32);
+                            if request.follow_network && !self.network_read && at < self.outcome.rows.len() {
+                                self.read_row(tuner, at, true, stop, report)?;
+                            }
+                        }
+                        Probe::Level(level) => self.probe_levels.push((polarisation, frequency, level)),
+                        Probe::Unreachable => {}
+                    }
+                }
+                let steps = ((next - frequency) / BlindRange::STEP_MHZ).max(1) as usize;
+                self.outcome.sweep_done = self.outcome.sweep_steps.min(self.outcome.sweep_done + steps);
+                self.sweep_frequency = next;
+            }
+            self.sweep_frequency = range.from_mhz;
+            self.sweep_polarisation += 1;
+        }
+        let again = self.probe_again.get_or_insert_with(|| probe_candidates(&self.probe_levels)).clone();
+        if self.probe_next == 0 {
+            self.outcome.sweep_steps = self.outcome.sweep_done + again.len();
+            log::info!("search: {} steps tried again at the other rates", again.len());
+        }
+        while self.probe_next < again.len() {
+            Self::check(stop)?;
+            let (polarisation, frequency) = again[self.probe_next];
+            self.outcome.sweeping = Some(format!("{frequency} MHz {polarisation}"));
+            report(&self.outcome);
+            if !self.listed_near(frequency, polarisation, first_rate) {
+                for &rate in &PROBE_RATES[1..] {
+                    if let Probe::Locked(snr) = self.probe(tuner, frequency, rate, polarisation, stop)? {
+                        self.found(frequency, rate, polarisation, snr, known);
+                        break;
+                    }
+                }
+            }
+            self.outcome.sweep_done = self.outcome.sweep_steps.min(self.outcome.sweep_done + 1);
+            self.probe_next += 1;
+        }
+        self.outcome.sweeping = None;
+        self.sweep_complete = true;
+        log::info!("search: probe sweep locked {} carriers", self.outcome.sweep_found);
+        report(&self.outcome);
+        Ok(())
+    }
+
+    fn probe(
+        &self,
+        tuner: &dyn SearchTuner,
+        frequency: u32,
+        rate: u32,
+        polarisation: char,
+        stop: &AtomicBool,
+    ) -> Result<Probe, Stop> {
+        let carrier = Transponder {
+            satellite_id: self.satellite.id,
+            position: -1,
+            frequency_mhz: frequency,
+            symbol_rate_ksps: rate,
+            polarisation,
+        };
+        match tuner.tune(&self.satellite, &carrier) {
+            None => return Ok(Probe::Unreachable),
+            Some(Err(e)) => {
+                log::info!("search: probe {frequency} MHz {polarisation} {rate} ksps failed: {e}");
+                return Ok(Probe::Level(None));
+            }
+            Some(Ok(())) => {}
+        }
+        Ok(match wait_for_lock(tuner, stop, PROBE_LOCK_WITHIN)? {
+            Some(status) => Probe::Locked(status.snr_db()),
+            None => Probe::Level(tuner.level()),
+        })
+    }
+
+    fn listed_near(&self, frequency: u32, polarisation: char, rate: u32) -> bool {
         let near = (BlindRange::STEP_MHZ / 2 + 1).max(rate / 2000);
-        if self
-            .outcome
+        self.outcome
             .rows
             .iter()
             .any(|row| row.carrier.polarisation == polarisation && apart(row.carrier.frequency_mhz, frequency) <= near)
-        {
+    }
+
+    /// A blind lock: skipped if a listed carrier is nearby; matched to the satellite's own carrier if it has one.
+    fn found(&mut self, frequency: u32, rate: u32, polarisation: char, snr: f64, known: &[Transponder]) {
+        let near = (BlindRange::STEP_MHZ / 2 + 1).max(rate / 2000);
+        if self.listed_near(frequency, polarisation, rate) {
             log::info!("search: blind {frequency} MHz {polarisation} is a carrier already listed");
             return;
         }
@@ -463,6 +593,43 @@ impl ChannelSearch {
             polarisation,
         });
         self.outcome.rows.push(SearchRow { from_sweep: new, ..SearchRow::new(carrier) });
+    }
+}
+
+/// The steps worth the other rates, by polarisation: those whose level stood out, or all of them when the
+/// level did not vary or was not reported.
+fn probe_candidates(levels: &[(char, u32, Option<u8>)]) -> Vec<(char, u32)> {
+    let mut out = Vec::new();
+    let mut polarisations: Vec<char> = levels.iter().map(|l| l.0).collect();
+    polarisations.dedup();
+    for polarisation in polarisations {
+        let steps: Vec<_> = levels.iter().filter(|l| l.0 == polarisation).collect();
+        let read: Vec<u8> = steps.iter().filter_map(|l| l.2).collect();
+        let (low, high) = (read.iter().copied().min().unwrap_or(0), read.iter().copied().max().unwrap_or(0));
+        let usable = read.len() * 2 >= steps.len() && high - low >= LEVEL_SPREAD;
+        let threshold = low + (high - low) / 3;
+        out.extend(
+            steps
+                .iter()
+                .filter(|l| !usable || l.2.is_some_and(|level| level >= threshold))
+                .map(|l| (l.0, l.1)),
+        );
+    }
+    out
+}
+
+/// A swept carrier takes the frequency and rate its own network gives it, when they are close.
+fn correct_from_network(carrier: &mut Transponder, scan: &ServiceScan) {
+    let announced = scan
+        .network_transponders
+        .iter()
+        .filter(|t| t.polarisation == carrier.polarisation && apart(t.frequency_mhz, carrier.frequency_mhz) <= 6)
+        .min_by_key(|t| apart(t.frequency_mhz, carrier.frequency_mhz));
+    if let Some(t) = announced {
+        if t.symbol_rate_ksps > 0 {
+            carrier.frequency_mhz = t.frequency_mhz;
+            carrier.symbol_rate_ksps = t.symbol_rate_ksps;
+        }
     }
 }
 
@@ -508,11 +675,11 @@ fn collect(row: &mut SearchRow, scan: &ServiceScan) {
 }
 
 /// Polls status until the carrier locks; None if it does not in time.
-fn wait_for_lock(daemon: &TunerDaemonClient, stop: &AtomicBool, within: Duration) -> Result<Option<TunerStatus>, Stop> {
+fn wait_for_lock(tuner: &dyn SearchTuner, stop: &AtomicBool, within: Duration) -> Result<Option<TunerStatus>, Stop> {
     let until = Instant::now() + within;
     while Instant::now() < until {
         ChannelSearch::check(stop)?;
-        match daemon.status(STATUS_WITHIN) {
+        match tuner.status(STATUS_WITHIN) {
             // The carrier, not a service: a search has nothing selected.
             Ok(status) if status.locked => return Ok(Some(status)),
             Ok(_) => {}
@@ -527,13 +694,11 @@ fn wait_for_lock(daemon: &TunerDaemonClient, stop: &AtomicBool, within: Duration
     Ok(None)
 }
 
-/// Reads the mirror for a while. Service zero with all pids unknown lifts the daemon's filter; the window is
-/// counted from the first datagram, not from the tune.
-fn read_carrier(daemon: &TunerDaemonClient, window: Duration, stop: &AtomicBool) -> Result<ServiceScan, Stop> {
+/// Reads the carrier's whole stream for a while; the window is counted from the first datagram, not from the
+/// tune.
+fn read_carrier(tuner: &dyn SearchTuner, window: Duration, stop: &AtomicBool) -> Result<ServiceScan, Stop> {
     let mut scanner = ServiceScanner::new();
-    let reader =
-        Reader::open(daemon.options().udp_port + 1, 32_768).map_err(|e| Stop::Failed(format!("mirror socket: {e}")))?;
-    daemon.set_channel(&ChannelPids::service(0)).map_err(|e| Stop::Failed(e.to_string()))?;
+    let reader = tuner.stream().map_err(|e| Stop::Failed(format!("stream: {e}")))?;
     let deadline = Instant::now() + window + STREAM_STARTS_WITHIN;
     let mut first: Option<Instant> = None;
     let mut packets = 0u64;
@@ -549,7 +714,7 @@ fn read_carrier(daemon: &TunerDaemonClient, window: Duration, stop: &AtomicBool)
     }
     reader.close();
     if packets == 0 {
-        log::info!("search: nothing arrived on the mirror socket");
+        log::info!("search: nothing arrived from the carrier");
     }
     log::info!(
         "search: {} packets read, {} out of sync, {} services seen",
@@ -924,14 +1089,19 @@ impl SettingsView {
         if self.search.running.is_some() || self.search.asking || self.search.request.is_none() {
             return;
         }
+        let Some(satellite) = self.search.request.as_ref().map(|r| r.satellite.clone()) else { return };
         self.search.asking = true;
-        self.host_call(cx, |app, cx| app.begin_search(cx), |view, given, cx| view.search_granted(given, cx));
+        self.host_call(
+            cx,
+            move |app, cx| app.begin_search(&satellite, cx),
+            |view, given, cx| view.search_granted(given, cx),
+        );
     }
 
-    fn search_granted(&mut self, given: Result<Arc<TunerDaemonClient>, String>, cx: &mut Context<Self>) {
+    fn search_granted(&mut self, given: Result<Arc<dyn SearchTuner>, String>, cx: &mut Context<Self>) {
         self.search.asking = false;
-        let daemon = match given {
-            Ok(daemon) => daemon,
+        let tuner = match given {
+            Ok(tuner) => tuner,
             Err(refusal) => {
                 log::info!("search: the receiver was refused: {refusal}");
                 self.search.notice = Some(refusal);
@@ -958,9 +1128,10 @@ impl SettingsView {
         let satellite_id = request.satellite.id;
         let started = std::thread::Builder::new().name("channel-search".into()).spawn(move || {
             let reports = tx.clone();
-            let ending = search.run(&daemon, &request, &stop, &mut |outcome| {
+            let ending = search.run(tuner.as_ref(), &request, &stop, &mut |outcome| {
                 let _ = reports.unbounded_send(Progress::Report(outcome.clone()));
             });
+            tuner.release();
             let listed = shown_numbers(satellite_id);
             let _ = tx.unbounded_send(Progress::Done(search, ending, listed));
         });
@@ -1919,6 +2090,38 @@ mod tests {
         assert_eq!(range.steps(), 2 * 101);
         let clamped = BlindRange::from_bounds(9_000, 13_500, 2);
         assert_eq!((clamped.from_mhz, clamped.to_mhz, clamped.polarisations.clone()), (10_700, 12_750, vec!['H']));
+    }
+
+    #[test]
+    fn probe_retries_where_the_level_stands_out() {
+        let levels = [('V', 10_700, Some(20)), ('V', 10_710, Some(90)), ('V', 10_720, Some(22)), ('V', 10_730, None)];
+        assert_eq!(probe_candidates(&levels), vec![('V', 10_710)]);
+        // Flat or missing levels say nothing: every step is tried again.
+        let flat = [('H', 11_000, Some(50)), ('H', 11_010, Some(55)), ('V', 11_000, None), ('V', 11_010, None)];
+        assert_eq!(probe_candidates(&flat), vec![('H', 11_000), ('H', 11_010), ('V', 11_000), ('V', 11_010)]);
+    }
+
+    #[test]
+    fn swept_carrier_takes_the_network_values() {
+        use alptra_engine::daemon::scan::NetworkTransponder;
+        let announced = |mhz, ksps, polarisation| NetworkTransponder {
+            frequency_mhz: mhz,
+            symbol_rate_ksps: ksps,
+            polarisation,
+            orbital_tenths: 420,
+            east: true,
+            transport_stream_id: 1,
+        };
+        let scan = ServiceScan {
+            network_transponders: vec![announced(11_096, 30_000, 'H'), announced(11_104, 30_000, 'V')],
+            ..ServiceScan::default()
+        };
+        let mut swept = Transponder { symbol_rate_ksps: 27_500, ..carrier(11_100, 'V', -1) };
+        correct_from_network(&mut swept, &scan);
+        assert_eq!((swept.frequency_mhz, swept.symbol_rate_ksps), (11_104, 30_000));
+        let mut far = carrier(11_200, 'V', -1);
+        correct_from_network(&mut far, &scan);
+        assert_eq!((far.frequency_mhz, far.symbol_rate_ksps), (11_200, 27_500));
     }
 
     #[test]
