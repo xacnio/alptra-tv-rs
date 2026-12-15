@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use alptra_engine::catalog::epg_store::EpgRecord;
 use alptra_engine::catalog::{Channel, NowNext, Satellite, Transponder};
 use alptra_engine::daemon::{loopback, CamState, ChannelPids, TunerDaemonClient};
 use alptra_engine::share::share_backend::{
-    ShareBackend, ShareDatagramHandler, ShareProgramme, ShareStatus, ShareStreamSource,
+    ShareBackend, ShareDatagramHandler, ShareGuideEntry, ShareProgramme, ShareStatus, ShareStreamSource,
 };
 use alptra_engine::share::share_client::{LoopbackStreamWriter, ShareFailure};
 use alptra_engine::share::share_identity::{ShareIdentity, DEFAULT_KEY_NAME};
@@ -37,10 +38,10 @@ use super::AlptraApp;
 use crate::i18n::{f, t};
 
 /// The engine's first loopback port: the player's; the mirror is the next, extra slots two apart from it.
-/// ALPTRA_TV_udp_base() moves it, for a second copy on the same PC (loopback unicast reaches one socket only).
+/// ALPTRA_TV_UDP_BASE moves it, for a second copy on the same PC (loopback unicast reaches one socket only).
 pub fn udp_base() -> u16 {
     static BASE: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    *BASE.get_or_init(|| std::env::var("ALPTRA_TV_udp_base()").ok().and_then(|v| v.parse().ok()).unwrap_or(5560))
+    *BASE.get_or_init(|| std::env::var("ALPTRA_TV_UDP_BASE").ok().and_then(|v| v.parse().ok()).unwrap_or(5560))
 }
 
 /// How long the server waits for the window to carry its commands out.
@@ -163,6 +164,8 @@ enum Request {
     NetworkEnded(String),
     NetworkLost,
     NetworkStatus(ShareStatus),
+    /// Programmes of the carrier's guide from the server in use.
+    NetworkGuide(Vec<ShareGuideEntry>),
 }
 
 struct ShareList {
@@ -281,6 +284,8 @@ pub struct ShareHold {
     /// The row (by key) whose channel comes over the network now.
     net_watching_for: Option<String>,
     net_status: Option<ShareStatus>,
+    /// The programmes the server's status gave, by service and start: each written once.
+    guide_kept: std::collections::HashSet<(u16, i64)>,
     warming: bool,
 }
 
@@ -330,7 +335,25 @@ impl AlptraApp {
             Request::Changed => self.update_tray(),
             Request::NetworkEnded(code) => self.network_ended(&code, cx),
             Request::NetworkLost => self.network_lost(cx),
-            Request::NetworkStatus(status) => self.share.net_status = Some(status),
+            Request::NetworkStatus(status) => {
+                self.keep_network_guide(&status, cx);
+                self.share.net_status = Some(status);
+            }
+            Request::NetworkGuide(entries) => {
+                for entry in entries {
+                    self.offer_programme(
+                        EpgRecord {
+                            service_id: entry.sid,
+                            event_id: 0,
+                            start_utc: chrono::DateTime::from_timestamp(entry.start, 0).unwrap_or_default(),
+                            duration: chrono::Duration::seconds(entry.duration),
+                            title: entry.title,
+                            description: entry.text,
+                        },
+                        cx,
+                    );
+                }
+            }
         }
     }
 
@@ -536,6 +559,23 @@ impl AlptraApp {
         self.share.server.as_ref().is_some_and(|s| s.has_remote_viewers())
     }
 
+    /// What the receiver read of the guide, to the devices watching: they have no receiver reading it.
+    pub(super) fn share_guide(&self, batch: &[EpgRecord]) {
+        let Some(server) = self.share.server.as_ref().filter(|s| s.has_remote_viewers()) else { return };
+        let entries: Vec<ShareGuideEntry> = batch
+            .iter()
+            .filter(|r| !r.title.is_empty() && r.duration.num_seconds() > 0)
+            .map(|r| ShareGuideEntry {
+                sid: r.service_id,
+                start: r.start_utc.timestamp(),
+                duration: r.duration.num_seconds(),
+                title: r.title.clone(),
+                text: r.description.clone(),
+            })
+            .collect();
+        server.send_guide(&entries);
+    }
+
     /// A paired device is connected: it may ask for a channel at any moment.
     pub(in crate::app) fn share_has_clients(&self) -> bool {
         self.share.server.as_ref().is_some_and(|s| s.has_clients())
@@ -672,6 +712,10 @@ impl AlptraApp {
             let _ = requests.unbounded_send(Request::NetworkStatus(status.clone()));
         });
         let requests = shared.requests.clone();
+        receivers.on_guide(move |entries| {
+            let _ = requests.unbounded_send(Request::NetworkGuide(entries.clone()));
+        });
+        let requests = shared.requests.clone();
         receivers.on_ended(move |code| {
             let _ = requests.unbounded_send(Request::NetworkEnded(code.to_owned()));
         });
@@ -725,6 +769,40 @@ impl AlptraApp {
             scrambled: channel.scrambled,
         });
         Some(WantedChannel { list_server_id: None, key: None, orbital, sid: Some(i32::from(channel.service_id)), tune })
+    }
+
+    /// The now and next the server sends while a channel comes over the network, kept in the guide as the
+    /// receiver's own reading is: with no receiver here nothing else reads the carrier's guide.
+    fn keep_network_guide(&mut self, status: &ShareStatus, cx: &mut Context<Self>) {
+        let Some(row) = self.tv.current.as_ref().filter(|r| self.share.net_watching_for.as_ref() == Some(&r.key)) else {
+            return;
+        };
+        let service_id = row.service_id();
+        if service_id == 0 {
+            return;
+        }
+        for programme in [&status.now, &status.next].into_iter().flatten() {
+            if programme.end <= programme.start || programme.title.is_empty() {
+                continue;
+            }
+            if self.share.guide_kept.len() > 4096 {
+                self.share.guide_kept.clear();
+            }
+            if !self.share.guide_kept.insert((service_id, programme.start)) {
+                continue;
+            }
+            self.offer_programme(
+                EpgRecord {
+                    service_id,
+                    event_id: 0,
+                    start_utc: chrono::DateTime::from_timestamp(programme.start, 0).unwrap_or_default(),
+                    duration: chrono::Duration::seconds(programme.end - programme.start),
+                    title: programme.title.clone(),
+                    description: String::new(),
+                },
+                cx,
+            );
+        }
     }
 
     /// Whether a network receiver is there to try when this PC's own cannot open a channel. Made now when it is
