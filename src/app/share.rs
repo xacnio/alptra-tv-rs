@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use alptra_engine::catalog::epg_store::EpgRecord;
 use alptra_engine::catalog::{Channel, NowNext, Satellite, Transponder};
-use alptra_engine::daemon::{loopback, CamState, ChannelPids, TunerDaemonClient};
+use alptra_engine::daemon::{loopback, CamState, ChannelPids, TunerDaemonClient, TunerStatus};
 use alptra_engine::share::share_backend::{
     ShareBackend, ShareDatagramHandler, ShareGuideEntry, ShareProgramme, ShareStatus, ShareStreamSource,
 };
@@ -812,15 +812,18 @@ impl AlptraApp {
     }
 
     /// The channel on screen comes over the network.
-    #[allow(dead_code)] // for the signal display
     pub(super) fn current_via_network(&self) -> bool {
         self.share.net_watching_for.is_some() && self.tv.current.as_ref().map(|r| &r.key) == self.share.net_watching_for.as_ref()
     }
 
-    /// What the network receiver says about the channel it sends.
-    #[allow(dead_code)] // for the signal display
-    pub(super) fn network_status(&self) -> Option<&ShareStatus> {
-        self.share.net_status.as_ref()
+    /// The signal to show: this PC's receiver, or the network receiver's for a channel it sends.
+    pub(super) fn signal_status(&self) -> Option<TunerStatus> {
+        if let Some(status) = &self.tv.tuner_status {
+            return Some(status.clone());
+        }
+        let status = self.share.net_status.as_ref().filter(|_| self.current_via_network())?;
+        let snr_x100 = (status.snr * 100.0).round() as i32;
+        Some(TunerStatus { locked: status.locked, fec_locked: status.locked, snr_x100, ..TunerStatus::default() })
     }
 
     /// A network channel is no longer wanted: another channel, the internet list, the window away.
@@ -936,6 +939,8 @@ pub(super) async fn watch_network_channel(this: &WeakEntity<AlptraApp>, cx: &mut
         let name = reply.server_id.as_deref().and_then(|id| share_client_store().find(id)).map(|s| s.name).unwrap_or_default();
         log::info!("switch {generation}: {name} sends it on slot {}", reply.slot);
         app.set_receiver_state(false, &f("Network receiver: {0}", &[&name]), cx);
+        // No receiver here starts the second's work: the player's rates come from it.
+        app.start_status_tick(cx);
     });
     true
 }

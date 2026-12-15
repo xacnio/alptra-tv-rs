@@ -503,7 +503,12 @@ impl AlptraApp {
             Event::AudioTrack(track) => self.tv.audio_track = track,
             Event::Subtitle(_) | Event::SubtitleTrack(_) => {}
             // The first picture is up while the buffer fills for the sound: shown at once, still until it moves.
-            Event::FirstPicture => self.picture_shown(cx),
+            Event::FirstPicture => {
+                if self.tv.media.as_ref().and_then(|m| m.video.as_ref()).is_some_and(|v| v.width == 0) {
+                    self.tv.media = self.tv.player.as_ref().and_then(|p| p.player.info());
+                }
+                self.picture_shown(cx);
+            }
             Event::State(state) => {
                 log::info!("player: {}", state_name(&state));
                 match state {

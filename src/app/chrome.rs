@@ -388,7 +388,7 @@ impl AlptraApp {
     fn title_status(&mut self, named: bool, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let weak = cx.entity().downgrade();
         let internet = self.tv.current_is_iptv();
-        let (signal, _) = if internet { (None, None) } else { gauges(self.tv.tuner_status.as_ref()) };
+        let (signal, _) = if internet { (None, None) } else { gauges(self.signal_status().as_ref()) };
         let dot = if self.tv.receiver_busy {
             ui::caution(palette)
         } else if self.tv.daemon.is_some() {
@@ -506,7 +506,7 @@ impl AlptraApp {
                 line = format!("{name} · {line}");
             }
             lines.push(line);
-            if let Some(status) = &self.tv.tuner_status {
+            if let Some(status) = &self.signal_status() {
                 let (signal, quality) = gauges(Some(status));
                 let figure = |v: Option<f32>| v.map_or_else(String::new, |v| format!("{v:.0}%"));
                 lines.push(format!(

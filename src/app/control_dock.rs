@@ -563,7 +563,7 @@ impl AlptraApp {
                 ),
             ]
         } else {
-            let (signal, quality) = gauges(self.tv.tuner_status.as_ref());
+            let (signal, quality) = gauges(self.signal_status().as_ref());
             vec![
                 gauge_pair(signal, ui::level(palette, signal), t("Signal"), signal.map_or(String::new(), |v| format!("{v:.0}")), palette),
                 gauge_pair(quality, ui::level(palette, quality), t("Quality"), quality.map_or(String::new(), |v| format!("{v:.0}")), palette),
