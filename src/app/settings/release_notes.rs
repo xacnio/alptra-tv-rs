@@ -12,6 +12,13 @@ pub const GENERIC: &str = "Bug fixes and improvements.";
 
 pub const ALL: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "2.0.3",
+        changes: &[
+            "Network receivers: a PC with no receiver of its own searches for channels, sweeps blind and reads TKGS on a paired device's receiver or a SAT>IP server, and keeps its own channel list.",
+            "Every device shows its own satellite list; a paired device's list no longer stands in for it.",
+        ],
+    },
+    ReleaseNote {
         version: "1.5.13",
         changes: &[
             "Started with Windows, the program waits in the notification area without opening the last channel, so nothing plays at sign-in; the channel opens when you bring the window back.",

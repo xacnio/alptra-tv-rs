@@ -111,6 +111,8 @@
  "An installer, alongside the portable zip, for x64 and ARM64; the installed version updates itself from Settings, Updates.": "Taşınabilir zip'in yanında x64 ve ARM64 için kurulum dosyası; kurulu sürüm Ayarlar > Güncellemeler'den kendini güncelliyor.",
  "When YouTube answers slowly, a YouTube channel says so instead of looking stuck.": "YouTube yavaş yanıt verdiğinde YouTube kanalı takılmış gibi durmak yerine bunu söylüyor.",
  "The program has its own icon in Explorer and in shortcuts.": "Programın Gezgin'de ve kısayollarda kendi simgesi var.",
+ "Network receivers: a PC with no receiver of its own searches for channels, sweeps blind and reads TKGS on a paired device's receiver or a SAT>IP server, and keeps its own channel list.": "Ağ alıcıları: kendi alıcısı olmayan bilgisayar, eşleşen bir cihazın alıcısında ya da bir SAT>IP sunucusunda kanal arar, kör tarama yapar ve TKGS okur; kendi kanal listesini tutar.",
+ "Every device shows its own satellite list; a paired device's list no longer stands in for it.": "Her cihaz kendi uydu listesini gösterir; eşleşen cihazın listesi artık onun yerine geçmez.",
  "Started with Windows, the program waits in the notification area without opening the last channel, so nothing plays at sign-in; the channel opens when you bring the window back.": "Windows ile başlayan program, son kanalı açmadan bildirim alanında bekliyor; oturum açılırken ses gelmiyor, kanal pencereyi geri açtığınızda başlıyor.",
  "Bug fixes and improvements.": "Hata düzeltmeleri ve iyileştirmeler.",
  "What {0} brought": "{0} ile gelenler",
