@@ -37,7 +37,11 @@ use super::AlptraApp;
 use crate::i18n::{f, t};
 
 /// The engine's first loopback port: the player's; the mirror is the next, extra slots two apart from it.
-pub const UDP_BASE: u16 = 5560;
+/// ALPTRA_TV_udp_base() moves it, for a second copy on the same PC (loopback unicast reaches one socket only).
+pub fn udp_base() -> u16 {
+    static BASE: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *BASE.get_or_init(|| std::env::var("ALPTRA_TV_udp_base()").ok().and_then(|v| v.parse().ok()).unwrap_or(5560))
+}
 
 /// How long the server waits for the window to carry its commands out.
 const APPLY_WITHIN: Duration = Duration::from_secs(30);
@@ -257,7 +261,7 @@ impl ShareBackend for Backend {
 impl ShareStreamSource for Backend {
     fn subscribe(&self, wire_slot: i32, handler: ShareDatagramHandler) -> anyhow::Result<Box<dyn Send>> {
         // The main service from its mirror, beside the player; an extra slot from its own port.
-        let port = if wire_slot == 0 { UDP_BASE + 1 } else { UDP_BASE + 2 * wire_slot as u16 };
+        let port = if wire_slot == 0 { udp_base() + 1 } else { udp_base() + 2 * wire_slot as u16 };
         Ok(Box::new(loopback::subscribe(port, move |datagram| handler(datagram))?))
     }
 }
@@ -573,7 +577,7 @@ impl AlptraApp {
         if self.sat_ip.watching {
             return super::sat_ip_play::SAT_IP_PORT;
         }
-        if self.share.local_extra_slot > 0 { UDP_BASE + 2 * self.share.local_extra_slot as u16 } else { UDP_BASE }
+        if self.share.local_extra_slot > 0 { udp_base() + 2 * self.share.local_extra_slot as u16 } else { udp_base() }
     }
 
     /// The list as the server offers it, and what its threads read beside it; after the lists are read again.
@@ -653,7 +657,7 @@ impl AlptraApp {
             return None;
         }
         let shared = self.share.shared.clone()?;
-        let writer = match LoopbackStreamWriter::new(&[UDP_BASE, UDP_BASE + 1]) {
+        let writer = match LoopbackStreamWriter::new(&[udp_base(), udp_base() + 1]) {
             Ok(writer) => Arc::new(writer),
             Err(e) => {
                 log::info!("share: the loopback writer could not open: {e}");

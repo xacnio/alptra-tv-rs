@@ -67,6 +67,11 @@ const USABLE_DRIVERS: [&str; 2] = ["WinUSB", "libusbK"];
 
 /// The first ready receiver, else one needing its driver, else the first profile.
 pub fn probe() -> ReceiverStatus {
+    // ALPTRA_TV_NO_RECEIVER: a copy that acts as a device with none (a paired device tried on the receiver's PC).
+    if std::env::var_os("ALPTRA_TV_NO_RECEIVER").is_some_and(|v| !v.is_empty()) {
+        let profile = ReceiverProfile::SUPPORTED[0];
+        return ReceiverStatus { profile, state: ReceiverState::NotFound, devices: 0, device_name: None, driver: None };
+    }
     let all: Vec<ReceiverStatus> = ReceiverProfile::SUPPORTED.iter().map(probe_profile).collect();
     let pick = all
         .iter()

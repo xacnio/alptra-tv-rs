@@ -21,8 +21,6 @@ use super::AlptraApp;
 use crate::i18n::t;
 use crate::theme::Palette;
 
-/// The receiver's stream port plus one: the copy of the stream other readers than the player take.
-const MIRROR_PORT: u16 = 5561;
 const FIRST_PAGE: i32 = 100;
 /// Height kept under the page for the bar: its 12 from the bottom, its 44, and 12 between it and the page,
 /// with the page's own 8 at the top.
@@ -178,7 +176,7 @@ impl AlptraApp {
         .detach();
 
         let feeding = reader.clone();
-        match loopback::subscribe(MIRROR_PORT, move |datagram| feeding.feed(datagram)) {
+        match loopback::subscribe(super::share::udp_base() + 1, move |datagram| feeding.feed(datagram)) {
             Ok(tap) => self.teletext.tap = Some(tap),
             Err(e) => {
                 self.teletext_news(serial, News::Failed(e.to_string()), cx);
