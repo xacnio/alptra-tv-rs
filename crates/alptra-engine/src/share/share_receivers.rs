@@ -108,6 +108,9 @@ impl ReceiversReply {
 /// A server that does not answer within this moves the channel on to the next.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
+/// A watch, once asked: a receiver whose program was closed for being unused takes ~4.5 s to start again.
+pub const WATCH_WITHIN: Duration = Duration::from_secs(8);
+
 /// A server that did not answer is not tried again before this.
 pub const RETRY_AFTER: Duration = Duration::from_secs(30);
 
@@ -473,9 +476,9 @@ impl ShareReceivers {
             let reply = if left().is_zero() {
                 WatchReply::failed(ShareFailure::Unreachable)
             } else if let Some(channel) = &found {
-                session.watch(&channel.key, left(), cancel)
+                session.watch(&channel.key, WATCH_WITHIN, cancel)
             } else {
-                session.watch_tune(wanted.tune.as_ref().expect("checked above"), left(), cancel)
+                session.watch_tune(wanted.tune.as_ref().expect("checked above"), WATCH_WITHIN, cancel)
             };
             if reply.failure == ShareFailure::None {
                 if let Some(old) = previous.as_deref().filter(|p| *p != id).and_then(|p| self.session(p)) {

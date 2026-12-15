@@ -1028,9 +1028,9 @@ async fn open_satellite(
         }
     }
     let (owned, network, listed) = this
-        .update(cx, |app, _| {
+        .update(cx, |app, cx| {
             let listed = app.tv.current.as_ref().is_some_and(|row| row.network.is_some());
-            (app.tv.ownership.is_some(), app.may_watch_over_network(), listed)
+            (app.tv.ownership.is_some(), app.may_watch_over_network(cx), listed)
         })
         .unwrap_or((false, false, false));
     // SAT>IP first where the settings prefer it.

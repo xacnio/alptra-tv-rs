@@ -954,6 +954,11 @@ impl ShareServer {
         lock(&self.0.viewers).clone()
     }
 
+    /// A paired client is connected, watching or not.
+    pub fn has_clients(&self) -> bool {
+        lock(&self.0.state).sessions.iter().any(|s| s.info().client_id.is_some())
+    }
+
     /// A remote client is watching now.
     pub fn has_remote_viewers(&self) -> bool {
         lock(&self.0.state).sessions.iter().any(|s| s.info().watching.is_some())
