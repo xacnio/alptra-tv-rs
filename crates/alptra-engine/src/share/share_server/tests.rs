@@ -180,6 +180,14 @@ fn pairs_says_hello_and_streams_over_loopback_tls() {
     }
     assert!(wait_for(Duration::from_secs(3), || received.load(Ordering::SeqCst) >= datagram.len() * 4));
 
+    // A whole carrier's rate: the connection keeps up and stays open.
+    let before = received.load(Ordering::SeqCst);
+    for _ in 0..3000 {
+        handler(&datagram);
+    }
+    assert!(wait_for(Duration::from_secs(5), || received.load(Ordering::SeqCst) >= before + datagram.len() * 2500));
+    assert!(session.is_open());
+
     // A key not in the list is refused; the client stops taking the stream.
     let unknown = session.watch("sat:9:999", Duration::from_secs(5), None);
     assert_eq!(unknown.failure, ShareFailure::UnknownChannel);
