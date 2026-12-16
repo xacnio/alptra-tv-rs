@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use alptra_engine::catalog::tkgs_store::{TkgsChangeSet, TkgsUpdateReport};
 use alptra_engine::catalog::writer::CatalogWriter;
 use alptra_engine::catalog::{ChannelCatalog, Satellite, TkgsMode};
+use alptra_engine::daemon::receiver::{self, ReceiverState};
+use futures::StreamExt;
 use gpui::Context;
 
 use super::tkgs_update::{self, TkgsStop};
@@ -128,30 +130,42 @@ impl AlptraApp {
         self.start_list_refresh(satellite, false, cx);
     }
 
-    /// Settings button: reads the list now, due or not, once the receiver is up.
+    /// Settings button: reads the list now, due or not: on the receiver plugged in here, else on a SAT>IP
+    /// server's or a paired device's.
     pub(in crate::app) fn check_tkgs_now(&mut self, satellite: Satellite, cx: &mut Context<Self>) {
         if self.settings_host.refresh.running.is_some() {
             return;
         }
         self.settings_host.refresh.due = None;
         cx.spawn(async move |this, cx| {
-            if !crate::app::receiver::ensure_receiver(&this, cx).await {
-                return;
+            let plugged = tv::blocking(|| receiver::probe().state == ReceiverState::Ready).await.unwrap_or(false);
+            if plugged {
+                let _ = crate::app::receiver::ensure_receiver(&this, cx).await;
             }
             let _ = this.update(cx, |app, cx| app.start_list_refresh(satellite, true, cx));
         })
         .detach();
     }
 
+    /// The settings page's line under "Check for TKGS updates".
+    fn check_said(&self, text: String, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings_view() {
+            view.update(cx, |view, cx| view.tkgs_check_said(text, cx));
+        }
+    }
+
     fn start_list_refresh(&mut self, satellite: Satellite, forced: bool, cx: &mut Context<Self>) {
         if self.settings_host.refresh.running.is_some() {
             return;
         }
-        let tuner = match self.begin_local_search(cx) {
+        // The weekly read only uses the receiver here; the button any receiver this device can reach.
+        let begun = if forced { self.begin_search(&satellite, cx) } else { self.begin_local_search(cx) };
+        let tuner = match begun {
             Ok(tuner) => tuner,
             Err(refusal) => {
                 log::info!("tkgs refresh: {refusal}");
                 if forced {
+                    self.check_said(refusal, cx);
                     return;
                 }
                 self.settings_host.refresh.due = Some(satellite);
@@ -166,6 +180,17 @@ impl AlptraApp {
         self.set_receiver_state(true, t("Checking TKGS channel lists..."), cx);
 
         let again = satellite.clone();
+        let (progress, mut said) = futures::channel::mpsc::unbounded::<String>();
+        if forced {
+            cx.spawn(async move |this, cx| {
+                while let Some(text) = said.next().await {
+                    if this.update(cx, |app, cx| app.check_said(text, cx)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
         let job = tv::blocking(move || -> Result<Ended, TkgsStop> {
             let mut store = CatalogWriter::open(None)?;
             // Read meanwhile from the settings.
@@ -173,7 +198,15 @@ impl AlptraApp {
                 return Ok(Ended::NotDue);
             }
             let carriers = store.tkgs_carriers(satellite.id);
-            let outcome = tkgs_update::run(tuner.as_ref(), &satellite, &carriers, |_| {}, &cancel)?;
+            let outcome = tkgs_update::run(
+                tuner.as_ref(),
+                &satellite,
+                &carriers,
+                |text| {
+                    let _ = progress.unbounded_send(text);
+                },
+                &cancel,
+            )?;
             let stamp = |store: &mut CatalogWriter| store.set_int(LAST_READ_KEY, now_secs() as i32);
             if outcome.lists.is_empty() {
                 // No lock at all means no signal, not a missing list: the next start retries.
@@ -215,6 +248,20 @@ impl AlptraApp {
         let waiting = self.settings_host.refresh.waiting.take();
         self.end_search(cx);
         self.set_receiver_state(false, t("Receiver ready"), cx);
+        if forced {
+            let said = match &ended {
+                Some(Ok(Ended::NotDue | Ended::Unchanged)) => t("The list on air is the one stored; nothing changed.").to_owned(),
+                Some(Ok(Ended::NoSignal)) => t("No carrier locked: there is no signal.").to_owned(),
+                Some(Ok(Ended::NoList)) => t("No list was found on any carrier.").to_owned(),
+                Some(Ok(Ended::Saved(report, _))) => {
+                    f("Updated: {0} lists, {1} channels.", &[&report.lists, &report.services])
+                }
+                Some(Err(TkgsStop::Cancelled)) => t("Stopped for a channel.").to_owned(),
+                Some(Err(TkgsStop::Failed(e))) => f("The check failed: {0}", &[&format!("{e:#}")]),
+                None => f("The check failed: {0}", &[&"the reading did not finish"]),
+            };
+            self.check_said(said, cx);
+        }
         match ended {
             Some(Ok(Ended::NotDue)) => log::info!("tkgs refresh: already read"),
             Some(Ok(Ended::NoSignal)) => log::info!("tkgs refresh: no signal on any carrier, left for next time"),

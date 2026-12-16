@@ -37,6 +37,8 @@ pub struct TkgsState {
     result: Option<TkgsOutcome>,
     /// Set while reading; setting it stops the read.
     reading: Option<Arc<AtomicBool>>,
+    /// Where the "Check" button's read is, then how it ended.
+    check_saying: Option<String>,
 }
 
 impl Drop for TkgsState {
@@ -387,6 +389,12 @@ impl SettingsView {
         );
     }
 
+    /// The check's progress or its end, from the window.
+    pub(in crate::app) fn tkgs_check_said(&mut self, text: String, cx: &mut Context<Self>) {
+        self.tkgs.check_saying = Some(text);
+        cx.notify();
+    }
+
     fn tkgs_check_row(&mut self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let checking = self
             .host
@@ -405,6 +413,7 @@ impl SettingsView {
             cx,
             |view, _, cx| {
                 let Some(satellite) = view.tkgs.satellite.clone() else { return };
+                view.tkgs.check_saying = Some(t("Starting the receiver...").to_owned());
                 view.tell_host(cx, move |app, cx| app.check_tkgs_now(satellite, cx));
                 cx.notify();
             },
@@ -412,7 +421,10 @@ impl SettingsView {
         widgets::entry(
             widgets::label(
                 t("Check for TKGS updates"),
-                t("Reads and compares the broadcast now. It stays quiet when nothing changed; real changes are applied and shown with their list names."),
+                self.tkgs.check_saying.clone().unwrap_or_else(|| {
+                    t("Reads the list on air and compares it with the stored one; changes are applied and shown with their list names.")
+                        .to_owned()
+                }),
                 palette,
             ),
             check,

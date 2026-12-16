@@ -793,7 +793,6 @@
  "This is the operator's list, kept as it is sent. To arrange it yourself, set the operator's list to Customisable in Settings, TKGS.": "Das ist die Liste des Betreibers, unverändert. Zum eigenen Ordnen in Einstellungen, TKGS auf Anpassbar stellen.",
  "Off: the channel list is what a search found. Automatic: it is the operator's, kept as it is sent, and cannot be rearranged. Customisable: the operator's, but yours to change. Automatic lists are checked periodically when the application starts.": "Aus: Die Senderliste ist das Ergebnis der Suche. Automatisch: die des Betreibers, unverändert und nicht umsortierbar. Anpassbar: die des Betreibers, aber änderbar. Automatische Listen werden beim Programmstart regelmäßig geprüft.",
  "Check for TKGS updates": "Nach TKGS-Aktualisierungen suchen",
- "Reads and compares the broadcast now. It stays quiet when nothing changed; real changes are applied and shown with their list names.": "Liest und vergleicht die Ausstrahlung jetzt. Ohne Änderungen bleibt die Prüfung still; tatsächliche Änderungen werden übernommen und mit den Listennamen angezeigt.",
  "Check": "Prüfen",
  "TKGS is being checked now.": "TKGS wird gerade geprüft.",
  "No SAT>IP server has an input for this satellite.": "Kein SAT>IP-Server hat einen Eingang für diesen Satelliten.",
@@ -2266,5 +2265,13 @@
  "The browser could not be opened.": "Der Browser konnte nicht geöffnet werden.",
  "Network receivers: the guide of every channel on the carrier, days ahead, comes from the receiver sending the picture.": "Netzwerkempfänger: Die Programmübersicht aller Sender des Transponders, auch für die kommenden Tage, kommt vom Empfänger, der das Bild sendet.",
  "A channel from a network receiver shows the signal, quality, bitrates and picture size.": "Ein Sender von einem Netzwerkempfänger zeigt Signal, Qualität, Bitraten und Bildgröße.",
- "A channel on a paired device no longer fails while the receiver starts up.": "Ein Sender auf einem gekoppelten Gerät schlägt nicht mehr fehl, während der Empfänger startet."
+ "A channel on a paired device no longer fails while the receiver starts up.": "Ein Sender auf einem gekoppelten Gerät schlägt nicht mehr fehl, während der Empfänger startet.",
+ "Reads the list on air and compares it with the stored one; changes are applied and shown with their list names.": "Liest die gesendete Liste und vergleicht sie mit der gespeicherten; Änderungen werden übernommen und mit den Listennamen angezeigt.",
+ "Starting the receiver...": "Empfänger wird gestartet...",
+ "The list on air is the one stored; nothing changed.": "Die gesendete Liste entspricht der gespeicherten; nichts hat sich geändert.",
+ "No carrier locked: there is no signal.": "Kein Transponder gefunden: kein Signal.",
+ "No list was found on any carrier.": "Auf keinem Transponder wurde eine Liste gefunden.",
+ "Updated: {0} lists, {1} channels.": "Aktualisiert: {0} Listen, {1} Sender.",
+ "Stopped for a channel.": "Für einen Sender angehalten.",
+ "The check failed: {0}": "Die Prüfung ist fehlgeschlagen: {0}"
 }
