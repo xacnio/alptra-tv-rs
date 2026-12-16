@@ -187,9 +187,9 @@ mod tests {
 
     #[test]
     fn tables_match_the_source() {
-        // Strings.cs: 2144 entries (12 repeated keys); UpdateStrings.cs: 27 (7 shared); plus 99 added since.
-        assert_eq!(turkish().len(), 2275);
-        assert_eq!(german().len(), 2275);
+        // Strings.cs: 2144 entries (12 repeated keys); UpdateStrings.cs: 27 (7 shared); plus 103 added since.
+        assert_eq!(turkish().len(), 2279);
+        assert_eq!(german().len(), 2279);
         assert!(turkish().keys().all(|key| german().contains_key(key)));
         assert_eq!(cam_messages().len(), 15);
     }

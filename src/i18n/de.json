@@ -2273,5 +2273,9 @@
  "No list was found on any carrier.": "Auf keinem Transponder wurde eine Liste gefunden.",
  "Updated: {0} lists, {1} channels.": "Aktualisiert: {0} Listen, {1} Sender.",
  "Stopped for a channel.": "Für einen Sender angehalten.",
- "The check failed: {0}": "Die Prüfung ist fehlgeschlagen: {0}"
+ "The check failed: {0}": "Die Prüfung ist fehlgeschlagen: {0}",
+ "Channels open on a network receiver when the PC has no receiver of its own.": "Sender öffnen über einen Netzwerkempfänger, wenn der PC keinen eigenen Empfänger hat.",
+ "TKGS over a network receiver now reads the full list.": "TKGS über einen Netzwerkempfänger liest jetzt die ganze Liste.",
+ "\"Check for TKGS updates\" works with network receivers and shows progress.": "„Nach TKGS-Updates suchen“ funktioniert mit Netzwerkempfängern und zeigt den Fortschritt.",
+ "Fixed a crash after a TKGS check.": "Absturz nach einer TKGS-Prüfung behoben."
 }

@@ -12,6 +12,15 @@ pub const GENERIC: &str = "Bug fixes and improvements.";
 
 pub const ALL: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "2.0.5",
+        changes: &[
+            "Channels open on a network receiver when the PC has no receiver of its own.",
+            "TKGS over a network receiver now reads the full list.",
+            "\"Check for TKGS updates\" works with network receivers and shows progress.",
+            "Fixed a crash after a TKGS check.",
+        ],
+    },
+    ReleaseNote {
         version: "2.0.4",
         changes: &[
             "Network receivers: the guide of every channel on the carrier, days ahead, comes from the receiver sending the picture.",
