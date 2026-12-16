@@ -910,7 +910,11 @@ fn read_loop(inner: &Arc<SessionInner>) {
     if let Err(e) = result {
         if is_protocol_error(&e) {
             (inner.log)(&format!("share: the server broke the protocol: {e}"));
+        } else if !inner.stop.is_cancelled() {
+            (inner.log)(&format!("share: the connection to {} broke: {e}", lock(&inner.server_name)));
         }
+    } else if !inner.stop.is_cancelled() {
+        (inner.log)(&format!("share: {} closed the connection", lock(&inner.server_name)));
     }
     close(inner);
 }

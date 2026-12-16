@@ -766,7 +766,10 @@ impl Session {
                     Some(Next::Stream(frame)) => self.channel.write_all(&frame),
                     None => break,
                 };
-                if written.is_err() {
+                if let Err(e) = written {
+                    if !self.closing.is_cancelled() {
+                        self.log(&format!("share: sending to {} failed: {e}", self.shown_name()));
+                    }
                     self.end();
                     return;
                 }
