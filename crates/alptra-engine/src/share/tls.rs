@@ -149,6 +149,8 @@ pub struct TlsChannel {
     write_lock: Mutex<()>,
     closed: AtomicBool,
     read_deadline: Mutex<Option<Instant>>,
+    /// TLS read off the socket that rustls could not take yet: its plaintext buffer (16 KiB) was full.
+    unread: Mutex<Vec<u8>>,
 }
 
 fn closed_error() -> io::Error {
@@ -169,6 +171,7 @@ impl TlsChannel {
             write_lock: Mutex::new(()),
             closed: AtomicBool::new(false),
             read_deadline: Mutex::new(None),
+            unread: Mutex::new(Vec::new()),
         }))
     }
 
@@ -208,6 +211,15 @@ impl TlsChannel {
 
     /// Reads TLS records off the socket and processes them; false at the end of the stream.
     fn receive(&self, deadline: Option<Instant>) -> io::Result<bool> {
+        // What was read before goes first; the socket waits until rustls has taken it all.
+        {
+            let mut unread = lock(&self.unread);
+            if !unread.is_empty() {
+                let taken = self.take_tls(&unread)?;
+                unread.drain(..taken);
+                return Ok(true);
+            }
+        }
         let mut buffer = [0u8; 16 * 1024];
         let read = loop {
             if self.is_closed() {
@@ -224,14 +236,30 @@ impl TlsChannel {
                 Err(e) => return Err(e),
             }
         };
-        let mut conn = lock(&self.conn);
-        let mut input = &buffer[..read];
         if read == 0 {
-            let _ = conn.read_tls(&mut input);
+            let _ = lock(&self.conn).read_tls(&mut &buffer[..0]);
             return Ok(false);
         }
+        let taken = self.take_tls(&buffer[..read])?;
+        if taken < read {
+            lock(&self.unread).extend_from_slice(&buffer[taken..read]);
+        }
+        Ok(true)
+    }
+
+    /// Gives rustls what it takes of `data` and processes it; how much it took. A fast stream fills its
+    /// plaintext buffer before 16 KiB of TLS is in: the rest waits for the reader to empty it.
+    fn take_tls(&self, data: &[u8]) -> io::Result<usize> {
+        let mut conn = lock(&self.conn);
+        let mut input = data;
         while !input.is_empty() {
-            conn.read_tls(&mut input)?;
+            if let Err(e) = conn.read_tls(&mut input) {
+                let waiting = conn.process_new_packets().map_or(0, |state| state.plaintext_bytes_to_read());
+                if waiting > 0 {
+                    break;
+                }
+                return Err(e);
+            }
             if let Err(e) = conn.process_new_packets() {
                 // The alert goes out before the connection is given up.
                 drop(conn);
@@ -239,7 +267,7 @@ impl TlsChannel {
                 return Err(tls_error(e));
             }
         }
-        Ok(true)
+        Ok(data.len() - input.len())
     }
 
     /// Sends whatever TLS has queued (handshake messages, alerts, tickets).
