@@ -519,6 +519,30 @@ impl ShareSession {
         at: Option<(&str, u16)>,
         within: Option<Duration>,
     ) -> Result<Self, ShareFailure> {
+        Self::open(server, client_id, sink, log, cancel, at, within, "")
+    }
+
+    /// A connection for a search, beside the device's usual one: the server closes neither for the other.
+    pub fn connect_for_search(
+        server: &PairedServer,
+        client_id: &str,
+        sink: ShareSink,
+        log: Option<Log>,
+    ) -> Result<Self, ShareFailure> {
+        Self::open(server, client_id, sink, log, None, None, None, "search")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open(
+        server: &PairedServer,
+        client_id: &str,
+        sink: ShareSink,
+        log: Option<Log>,
+        cancel: Option<&Cancel>,
+        at: Option<(&str, u16)>,
+        within: Option<Duration>,
+        role: &str,
+    ) -> Result<Self, ShareFailure> {
         let (host, port) = at.unwrap_or((&server.host, server.port));
         let within = within.unwrap_or(Duration::from_secs(6));
         let connection = ShareConnection::open(host, port, Some(&server.fingerprint), within, cancel)?;
@@ -548,12 +572,16 @@ impl ShareSession {
         let inner = &session.0;
         let watch = CloseOnCancel::new(&inner.connection.channel, cancel);
         let hello = (|| -> anyhow::Result<Option<JsonObject>> {
-            inner.connection.send(&json! {
+            let mut hello = json! {
                 "t" => "hello",
                 "v" => VERSION,
                 "client" => client_id,
                 "token" => server.token.as_str(),
-            })?;
+            };
+            if !role.is_empty() {
+                hello.insert("role".into(), Value::String(role.into()));
+            }
+            inner.connection.send(&hello)?;
             inner.connection.channel.set_read_deadline(Some(Instant::now() + Duration::from_secs(10)));
             let reply = inner.connection.next_control()?;
             inner.connection.channel.set_read_deadline(None);

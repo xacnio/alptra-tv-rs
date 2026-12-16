@@ -31,6 +31,8 @@ const MAX_QUEUED_CONTROL: usize = 4 << 20;
 #[derive(Clone)]
 pub(crate) struct Info {
     pub client_id: Option<String>,
+    /// What the connection is for ("search" or none): a device may hold one of each.
+    pub role: String,
     pub name: String,
     pub watching: Option<ShareChannel>,
     pub slot: i32,
@@ -104,7 +106,7 @@ impl Session {
             network,
             deadline,
             admission,
-            info: Mutex::new(Info { client_id: None, name: String::new(), watching: None, slot: -1 }),
+            info: Mutex::new(Info { client_id: None, role: String::new(), name: String::new(), watching: None, slot: -1 }),
             queue: Mutex::new(Queue {
                 control: VecDeque::new(),
                 stream: VecDeque::new(),
@@ -390,11 +392,17 @@ impl Session {
             return Ok(false);
         }
 
-        // The same device connected twice: the older connection goes.
+        // The same device connected twice for the same thing: the older connection goes. A search has a
+        // connection of its own, kept beside the device's usual one.
+        let role = share_frames::text(message, "role");
+        let role = if role == "search" { role } else { String::new() };
         let older = lock(&server.state)
             .sessions
             .iter()
-            .find(|s| !Arc::ptr_eq(s, self) && s.client_id().as_deref() == Some(client_id.as_str()))
+            .find(|s| {
+                let info = s.info();
+                !Arc::ptr_eq(s, self) && info.client_id.as_deref() == Some(client_id.as_str()) && info.role == role
+            })
             .cloned();
         if let Some(older) = older {
             let server = server.clone();
@@ -407,6 +415,7 @@ impl Session {
         {
             let mut info = lock(&self.info);
             info.client_id = Some(client_id.clone());
+            info.role = role;
             info.name = known.name.clone();
         }
         self.deadline.disarm();

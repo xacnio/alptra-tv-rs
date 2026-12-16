@@ -58,7 +58,7 @@ impl ShareSearchTuner {
                 feeder.feed(packets);
             }
         });
-        let session = ShareSession::connect(server, &self.client_id, sink, self.log.clone(), None, None, None)?;
+        let session = ShareSession::connect_for_search(server, &self.client_id, sink, self.log.clone())?;
         let satellites = session.satellites(ANSWER_WITHIN, None).unwrap_or_default();
         let status: Arc<Mutex<Option<(ShareStatus, Instant)>>> = Arc::default();
         let heard = status.clone();

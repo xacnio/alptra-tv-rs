@@ -98,6 +98,7 @@ fn pairs_says_hello_and_streams_over_loopback_tls() {
         run_discovery: false,
         allow_loopback: true,
         loopback_only: true,
+        accept_burst: 20.0,
         ..Default::default()
     };
     let server = ShareServer::new(options, identity, store.clone(), backend.clone(), source.clone(), None).unwrap();
@@ -141,8 +142,20 @@ fn pairs_says_hello_and_streams_over_loopback_tls() {
     let sink: crate::share::share_client::ShareSink = Arc::new(move |bytes| {
         counting.fetch_add(bytes.len(), Ordering::SeqCst);
     });
-    let session = ShareSession::connect(&paired, &client_id, sink, None, None, None, None).unwrap();
+    let session = ShareSession::connect(&paired, &client_id, sink.clone(), None, None, None, None).unwrap();
     assert_eq!(session.server_name(), "Test PC");
+    assert!(wait_for(Duration::from_secs(2), || server.sessions().len() == 1));
+
+    // A search's connection stays beside the usual one; a second usual one replaces the first.
+    let quiet: crate::share::share_client::ShareSink = Arc::new(|_| {});
+    let search = ShareSession::connect_for_search(&paired, &client_id, quiet.clone(), None).unwrap();
+    assert!(wait_for(Duration::from_secs(2), || server.sessions().len() == 2));
+    let again = ShareSession::connect(&paired, &client_id, quiet.clone(), None, None, None, None).unwrap();
+    assert!(wait_for(Duration::from_secs(2), || server.sessions().len() == 2));
+    again.close();
+    search.close();
+    assert!(wait_for(Duration::from_secs(2), || server.sessions().is_empty()));
+    let session = ShareSession::connect(&paired, &client_id, sink.clone(), None, None, None, None).unwrap();
     assert!(wait_for(Duration::from_secs(2), || server.sessions().len() == 1));
 
     let (version, list) = session.channels("", Duration::from_secs(5), None).unwrap();
