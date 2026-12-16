@@ -300,7 +300,8 @@ impl AlptraApp {
     /// The read's changes, per list, in a dialog over the window.
     fn show_tkgs_changes(&mut self, changes: &TkgsChangeSet, cx: &mut Context<Self>) {
         let text = changes_text(changes);
-        crate::app::shell::with_window(cx, move |app, window, cx| {
+        // Deferred: the window takes the app, which is being updated here.
+        cx.defer(move |cx| crate::app::shell::with_window(cx, move |app, window, cx| {
             let mut dialog = crate::app::manager::Dialog::new(
                 t("TKGS channel lists were updated").to_owned(),
                 crate::app::manager::Purpose::Report,
@@ -309,7 +310,7 @@ impl AlptraApp {
             dialog.close = t("OK").to_owned();
             dialog.enter_is_primary = false;
             app.show_dialog(dialog, false, window, cx);
-        });
+        }));
     }
 
     /// Choosing a satellite channel during a read stops it; the channel opens when the read ends.

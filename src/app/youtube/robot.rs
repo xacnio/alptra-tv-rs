@@ -91,7 +91,10 @@ impl AlptraApp {
         if self.youtube.robot.browser.as_ref().is_some_and(|b| b.window.is_open()) {
             return;
         }
-        crate::app::shell::with_window(cx, move |app, window, cx| app.open_browser_in(purpose, address, window, cx));
+        // Deferred: the window takes the app, which is being updated here.
+        cx.defer(move |cx| {
+            crate::app::shell::with_window(cx, move |app, window, cx| app.open_browser_in(purpose, address, window, cx))
+        });
     }
 
     fn open_browser_in(&mut self, purpose: Purpose, address: String, window: &mut Window, cx: &mut Context<Self>) {
