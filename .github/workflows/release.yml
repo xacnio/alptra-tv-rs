@@ -141,7 +141,8 @@ jobs:
   linux:
     needs: preflight
     runs-on: ubuntu-latest
-    container: rust:trixie
+    # The official image from AWS's mirror: Docker Hub rate-limits the runners' pulls.
+    container: public.ecr.aws/docker/library/rust:trixie
     steps:
       - name: Packages
         run: |
