@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alptra_engine::catalog::TuneParameters;
+use alptra_engine::daemon::receiver::{self, ReceiverState};
 use alptra_engine::daemon::{CamState, ChannelPids};
 use alptra_engine::iptv::ivs_llhls::{QualitiesFn, QualityFn};
 use alptra_engine::iptv::live_ts::LiveTransportStream;
@@ -1032,12 +1033,16 @@ async fn open_satellite(
             return;
         }
     }
-    let (owned, network, listed) = this
+    let (owned, network, listed, running) = this
         .update(cx, |app, cx| {
             let listed = app.tv.current.as_ref().is_some_and(|row| row.network.is_some());
-            (app.tv.ownership.is_some(), app.may_watch_over_network(cx), listed)
+            let running = app.tv.daemon.as_ref().is_some_and(|d| d.is_running());
+            (app.tv.ownership.is_some(), app.may_watch_over_network(cx), listed, running)
         })
-        .unwrap_or((false, false, false));
+        .unwrap_or((false, false, false, false));
+    // Claimed, yet none plugged in (a laptop using a paired PC's receiver): the network, not the daemon.
+    let plugged = owned
+        && (running || !network || blocking(|| receiver::probe().state == ReceiverState::Ready).await.unwrap_or(true));
     // SAT>IP first where the settings prefer it.
     let row = this.update(cx, |app, _| app.tv.current.clone()).ok().flatten();
     let preferred = !listed && this.update(cx, |app, _| app.sat_ip_preferred()).unwrap_or(false);
@@ -1053,7 +1058,7 @@ async fn open_satellite(
         }
     }
     let _ = this.update(cx, |app, _| app.stop_sat_ip());
-    if (!owned || listed) && network {
+    if (!plugged || listed) && network {
         // No receiver of its own: the paired servers are asked, in their order.
         let row = this.update(cx, |app, _| app.tv.current.clone()).ok().flatten();
         if let Some(row) = row {
