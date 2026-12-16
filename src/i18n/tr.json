@@ -2273,5 +2273,9 @@
  "No list was found on any carrier.": "Taşıyıcıların hiçbirinde liste bulunamadı.",
  "Updated: {0} lists, {1} channels.": "Güncellendi: {0} liste, {1} kanal.",
  "Stopped for a channel.": "Bir kanal açıldığı için durduruldu.",
- "The check failed: {0}": "Kontrol başarısız: {0}"
+ "The check failed: {0}": "Kontrol başarısız: {0}",
+ "Channels open on a network receiver when the PC has no receiver of its own.": "Kendi alıcısı olmayan bilgisayarda kanallar ağ alıcısından açılır.",
+ "TKGS over a network receiver now reads the full list.": "Ağ alıcısı üzerinden TKGS artık listenin tamamını okur.",
+ "\"Check for TKGS updates\" works with network receivers and shows progress.": "\"TKGS güncellemelerini kontrol et\" ağ alıcılarıyla da çalışır ve ilerlemeyi gösterir.",
+ "Fixed a crash after a TKGS check.": "TKGS kontrolünden sonraki çökme giderildi."
 }
