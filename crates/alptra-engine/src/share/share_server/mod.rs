@@ -503,6 +503,8 @@ impl Server {
                 self.violation(key, network);
             } else if !(e.is::<io::Error>() || e.is::<rustls::Error>()) {
                 self.log(&format!("share: session with {address} failed: {e}"));
+            } else {
+                self.log(&format!("share: the connection with {address} broke: {e}"));
             }
         }
 
