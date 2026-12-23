@@ -2277,5 +2277,6 @@
  "Channels open on a network receiver when the PC has no receiver of its own.": "Kendi alıcısı olmayan bilgisayarda kanallar ağ alıcısından açılır.",
  "TKGS over a network receiver now reads the full list.": "Ağ alıcısı üzerinden TKGS artık listenin tamamını okur.",
  "\"Check for TKGS updates\" works with network receivers and shows progress.": "\"TKGS güncellemelerini kontrol et\" ağ alıcılarıyla da çalışır ve ilerlemeyi gösterir.",
- "Fixed a crash after a TKGS check.": "TKGS kontrolünden sonraki çökme giderildi."
+ "Fixed a crash after a TKGS check.": "TKGS kontrolünden sonraki çökme giderildi.",
+ "The app no longer freezes when one of its windows closes.": "Uygulama, pencerelerinden biri kapanırken artık donmuyor."
 }

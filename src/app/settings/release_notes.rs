@@ -12,6 +12,10 @@ pub const GENERIC: &str = "Bug fixes and improvements.";
 
 pub const ALL: &[ReleaseNote] = &[
     ReleaseNote {
+        version: "2.0.6",
+        changes: &["The app no longer freezes when one of its windows closes."],
+    },
+    ReleaseNote {
         version: "2.0.5",
         changes: &[
             "Channels open on a network receiver when the PC has no receiver of its own.",
