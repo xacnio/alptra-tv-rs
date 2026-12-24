@@ -1,0 +1,26 @@
+[package]
+name = "alptra-mobile"
+description = "Alptra TV's engine for the phone apps, through UniFFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+name = "alptra_mobile"
+
+[[bin]]
+# Writes the Kotlin and Swift bindings: cargo run -p alptra-mobile --bin uniffi-bindgen -- generate ...
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+
+[dependencies]
+alptra-engine = { path = "../alptra-engine" }
+anyhow.workspace = true
+log.workspace = true
+thiserror = "2"
+uniffi = { version = "0.33", features = ["cli"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
