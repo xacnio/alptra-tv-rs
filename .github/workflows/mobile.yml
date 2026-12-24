@@ -1,0 +1,70 @@
+name: mobile
+
+# The engine as the phone apps build it: Android through the NDK, iOS on a Mac.
+
+on:
+  pull_request:
+    paths:
+      - "crates/alptra-engine/**"
+      - "crates/alptra-mobile/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/mobile.yml"
+  push:
+    branches: [master]
+    paths:
+      - "crates/alptra-engine/**"
+      - "crates/alptra-mobile/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Tools
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Build
+        run: >
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 24
+          build -p alptra-mobile --lib
+
+      - name: Engine tests
+        run: cargo test -p alptra-engine --lib
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Tools
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+
+      - name: Build
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          cargo build -p alptra-mobile --lib --target aarch64-apple-ios
+          cargo build -p alptra-mobile --lib --target aarch64-apple-ios-sim
