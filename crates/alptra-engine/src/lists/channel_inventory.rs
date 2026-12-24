@@ -268,7 +268,6 @@ fn ca_name(ca_system_id: u16) -> String {
     if ca_system_id == 0 {
         return String::new();
     }
-    #[cfg(windows)]
     if let Some(name) = crate::daemon::scan::ca_system_name(ca_system_id) {
         return name.to_owned();
     }

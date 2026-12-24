@@ -3,14 +3,23 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 pub const VARIABLE: &str = "ALPTRA_TV_DATA";
 const OLD_VARIABLE: &str = "ALPTRA_DTV_DATA";
 
 static MOVE: Once = Once::new();
+static SET: OnceLock<PathBuf> = OnceLock::new();
+
+/// The phone apps give their own folder; the first call wins.
+pub fn set_root(folder: PathBuf) {
+    let _ = SET.set(folder);
+}
 
 pub fn root() -> PathBuf {
+    if let Some(set) = SET.get() {
+        return set.clone();
+    }
     if let Some(chosen) = chosen() {
         return chosen;
     }

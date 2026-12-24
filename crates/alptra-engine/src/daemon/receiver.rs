@@ -204,3 +204,28 @@ pub fn probe_profile(profile: &ReceiverProfile) -> ReceiverStatus {
     status.state = if status.devices > 0 { ReceiverState::Ready } else { ReceiverState::NotFound };
     status
 }
+
+/// A receiver the system opened for the app (Android's UsbManager), as vendor, product and name.
+/// Desktops look at the bus themselves and never read it.
+#[cfg_attr(any(windows, target_os = "linux", target_os = "macos"), allow(dead_code))]
+static SYSTEM_DEVICE: std::sync::Mutex<Option<(u16, u16, String)>> = std::sync::Mutex::new(None);
+
+pub fn set_system_device(device: Option<(u16, u16, String)>) {
+    *SYSTEM_DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = device;
+}
+
+/// Phones can't look at the bus themselves: only what the app was handed counts.
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn probe_profile(profile: &ReceiverProfile) -> ReceiverStatus {
+    let mut status =
+        ReceiverStatus { profile: *profile, state: ReceiverState::NotFound, devices: 0, device_name: None, driver: None };
+    let device = SYSTEM_DEVICE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some((vendor, product, name)) = device {
+        if vendor == profile.vendor_id && product == profile.product_id {
+            status.devices = 1;
+            status.device_name = Some(name);
+            status.state = ReceiverState::Ready;
+        }
+    }
+    status
+}

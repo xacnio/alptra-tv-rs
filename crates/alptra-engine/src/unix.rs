@@ -124,6 +124,11 @@ impl PipeClient {
         (got == 0).then_some(pid as u32)
     }
 
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub fn server_process_id(&self) -> Option<u32> {
+        None
+    }
+
     pub fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         (&self.stream).read(buffer)
     }
