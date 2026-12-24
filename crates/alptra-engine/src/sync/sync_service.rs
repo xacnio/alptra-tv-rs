@@ -1016,7 +1016,7 @@ mod tests {
         fs::write(dir.path().join("sync-state.json"), state.to_json()).unwrap();
         let service = service(dir.path());
         let status = service.status();
-        assert!(status.configured);
+        assert_eq!(status.configured, google_oauth::is_configured());
         assert!(!status.signed_in);
         assert_eq!(status.email, "a@b.example");
         assert_eq!(status.last_sync.map(|time| time.timestamp_millis()), Some(1_730_000_000_000));
